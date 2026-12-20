@@ -100,8 +100,8 @@ function isTranslatableText(text) {
   const hasLetters = /[\p{L}\p{M}\p{N}]/u.test(trimmed);
   if (!hasLetters) return false;
 
-  // Skip strings that are purely numeric, currency, timestamps, or simple symbols
-  const isOnlyNumbersOrSymbols = /^[\d\s\p{P}\p{S}]+$/u.test(trimmed);
+  // Skip strings that are purely numeric, currency, timestamps, emojis (incl. ZWJ/variation selectors), or symbols
+  const isOnlyNumbersOrSymbols = /^[\d\s\p{P}\p{S}\p{M}\p{Cf}]+$/u.test(trimmed);
   if (isOnlyNumbersOrSymbols) return false;
 
   // Skip URLs
@@ -293,7 +293,7 @@ function isElementExcluded(el) {
   if (el.isContentEditable) return true;
 
   // Check closest excluded ancestor
-  const excludedAncestor = el.closest('pre, code, kbd, samp, script, style, textarea, input, select, button, time, a[href*="/user/"], a[href*="/u/"], a[href*="/r/"], [slot*="meta" i], [slot*="author" i], [slot*="avatar" i], [slot*="header" i], [slot*="credit" i], [slot*="action" i], [slot*="flair" i], [data-testid*="author"], [data-testid*="timestamp"], .author, faceplate-hovercard, shreddit-comment-author-meta, shreddit-post-author-meta, a[rel="author"], [itemprop="author"], .username, .user-name, .byline, [translate="no"], .notranslate, [data-polyglot-ignore], [role="button"], [role="toolbar"], [role="menu"], [role="menubar"], [role="menuitem"], [role="tablist"], [role="tab"], [role="tooltip"]');
+  const excludedAncestor = el.closest('pre, code, kbd, samp, script, style, textarea, input, select, button, time, a[href*="/user/"], a[href*="/u/"], a[href*="/r/"], [slot*="meta" i], [slot*="author" i], [slot*="avatar" i], [slot*="header" i], [slot*="credit" i], [slot*="action" i], [slot*="flair" i], [data-testid*="author"], [data-testid*="timestamp"], [data-testid*="reaction" i], [data-reaction], [data-reactions], .author, .reactionsBar, .reactionsBar-link, .reactionSummary, .reactions, .reaction-bar, .reaction-list, .reaction-summary, .reaction-tooltip, .reaction-users, [class*="reactionsBar" i], [class*="reaction-bar" i], [class*="reactions-bar" i], [class*="reaction-list" i], [class*="reactions-list" i], [class*="reactionList" i], [class*="reaction-summary" i], [class*="reactionSummary" i], [class*="reaction-tooltip" i], [class*="reactionTooltip" i], [class*="reaction-users" i], [class*="reactionUsers" i], faceplate-hovercard, shreddit-comment-author-meta, shreddit-post-author-meta, a[rel="author"], [itemprop="author"], .username, .user-name, .byline, [translate="no"], .notranslate, [data-polyglot-ignore], [role="button"], [role="toolbar"], [role="menu"], [role="menubar"], [role="menuitem"], [role="tablist"], [role="tab"], [role="tooltip"]');
   return Boolean(excludedAncestor);
 }
 

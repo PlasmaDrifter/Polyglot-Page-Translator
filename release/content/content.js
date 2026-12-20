@@ -262,6 +262,31 @@
     'ytd-channel-name',
     '#channel-name',
     '#author-text',
+    // Reaction bars, summaries, tooltips, and emoji user lists
+    '.reactionsBar',
+    '.reactionsBar-link',
+    '.reactionSummary',
+    '.reactions',
+    '.reaction-bar',
+    '.reaction-list',
+    '.reaction-summary',
+    '.reaction-tooltip',
+    '.reaction-users',
+    '[class*="reactionsBar" i]',
+    '[class*="reaction-bar" i]',
+    '[class*="reactions-bar" i]',
+    '[class*="reaction-list" i]',
+    '[class*="reactions-list" i]',
+    '[class*="reactionList" i]',
+    '[class*="reaction-summary" i]',
+    '[class*="reactionSummary" i]',
+    '[class*="reaction-tooltip" i]',
+    '[class*="reactionTooltip" i]',
+    '[class*="reaction-users" i]',
+    '[class*="reactionUsers" i]',
+    '[data-testid*="reaction" i]',
+    '[data-reaction]',
+    '[data-reactions]',
     // Reddit action rows, counters, and trackers
     'shreddit-post-action-row',
     'shreddit-comment-action-row',
@@ -317,9 +342,10 @@
     const minLen = hasNonLatin ? 2 : 3;
     if (trimmed.length < minLen) return false;
 
-    // Skip wiki edit tags, pure numbers/punctuation
+    // Skip wiki edit tags, pure numbers/punctuation/emojis (incl. ZWJ & variation selectors), and shortcodes
     if (/^\[edit\]$/i.test(trimmed)) return false;
-    if (/^[\d\s\p{P}\p{S}]+$/u.test(trimmed)) return false;
+    if (/^[\d\s\p{P}\p{S}\p{M}\p{Cf}]+$/u.test(trimmed)) return false;
+    if (/^:[a-z0-9_+-]+:\s*$/i.test(trimmed)) return false;
 
     // Reject JavaScript code, module loaders (e.g. SML.load), functions, and JSON/script blocks
     if (/^\s*(?:\(?\s*\(\)\s*=>|function\s*\(|(?:const|let|var)\s+\w+\s*=|class\s+\w+\s*[{])|;\s*\}\)?\s*;?\s*$/.test(trimmed)) {
@@ -336,6 +362,11 @@
 
     // Skip standalone handles (@user), Reddit user/subreddit tags (u/user, r/sub)
     if (/^(@|\/?u\/|\/?r\/)[\p{L}\p{N}._-]+\s*$/iu.test(trimmed)) {
+      return false;
+    }
+
+    // Skip reaction summary username lists (e.g. "Reactions: user1, user2 and user3")
+    if (/^[\s\u2022\u00b7]*(?:reactions?\s*:|reacted\s+by\s*:?)\s*@?[\p{L}\p{N}._-]+(?:\s*,\s*@?[\p{L}\p{N}._-]+)*(?:\s+(?:and|&)\s+(?:@?[\p{L}\p{N}._-]+|\d+\s+others?))?[\s\u2022\u00b7]*$/iu.test(trimmed)) {
       return false;
     }
 
