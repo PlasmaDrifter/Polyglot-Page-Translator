@@ -1,5 +1,5 @@
 /**
- * Polyglot Page Translator - Content Script (Test Version)
+ * Polyglot Page Translator - Content Script
  * Traverses DOM, extracts translatable blocks and mixed-container inline runs,
  * applies translations (in-place or bilingual), tracks multi-language statistics,
  * and supports dynamic DOM mutations.
@@ -1225,7 +1225,7 @@
     }
   }).catch(() => {});
 
-  // Live-sync indicator preferences if changed in Options
+  // Live-sync indicator and progress preferences if changed in popup Settings
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.settings && changes.settings.newValue) {
       const updated = changes.settings.newValue;

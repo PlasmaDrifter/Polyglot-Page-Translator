@@ -251,7 +251,7 @@ async function translateWithLibre(text, targetLang, settings) {
  */
 async function translateWithDeepL(text, targetLang, settings) {
   if (!settings.deeplApiKey) {
-    throw new Error('DeepL API Key is missing. Please configure it in extension options.');
+    throw new Error('DeepL API Key is missing. Please configure it in the extension Settings tab.');
   }
 
   const baseUrl = settings.deeplApiUrl.replace(/\/+$/, '');
