@@ -829,3 +829,35 @@ body {
   color: var(--text-secondary);
   border-radius: var(--radius-sm);
 }
+
+/* Report Tab */
+.report-textarea {
+  resize: vertical;
+  min-height: 66px;
+  max-height: 140px;
+  line-height: 1.4;
+}
+
+.report-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.report-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-secondary-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.report-privacy-note {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}

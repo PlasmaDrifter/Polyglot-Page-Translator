@@ -1,0 +1,49 @@
+name: Site Adjustment Report
+description: Report a website where translation misses text, translates UI/usernames/emojis, or breaks layout.
+title: "Site adjustment: "
+labels: ["site-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please share the domain (or only a public URL) and avoid pasting private tokens, cookies, or personal data.
+  - type: input
+    id: site
+    attributes:
+      label: Site domain (or optional URL)
+      placeholder: example.com
+    validations:
+      required: true
+  - type: dropdown
+    id: issue-type
+    attributes:
+      label: Issue type
+      options:
+        - Missed non-English text
+        - Translated UI, username, or emoji
+        - Layout or formatting broken
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: extension-version
+    attributes:
+      label: Extension version
+      placeholder: "0.4.2"
+    validations:
+      required: false
+  - type: input
+    id: target-language
+    attributes:
+      label: Target language, display mode, and engine
+      placeholder: "en (replace, google)"
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Details or sanitized example snippet
+      description: Describe what happened or paste a small snippet of the affected text/HTML.
+      placeholder: Example text that was missed or wrongly translated...
+    validations:
+      required: false

@@ -21,6 +21,7 @@
     <div class="tablist" role="tablist" aria-label="Popup views">
       <button type="button" role="tab" id="tab-translate" class="tab-btn" aria-selected="true" tabindex="0">Translate</button>
       <button type="button" role="tab" id="tab-settings" class="tab-btn" aria-selected="false" tabindex="-1">Settings</button>
+      <button type="button" role="tab" id="tab-report" class="tab-btn" aria-selected="false" tabindex="-1">Report</button>
     </div>
 
     <!-- Translate Panel -->
@@ -249,6 +250,57 @@
             </label>
             <input type="number" id="concurrency-input" class="form-control concurrency-input" min="1" max="12" value="6" inputmode="numeric">
           </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- Report Panel -->
+    <section role="tabpanel" id="panel-report" aria-labelledby="tab-report" hidden>
+      <div class="panel-body">
+        <section class="surface-card" aria-labelledby="heading-report">
+          <h2 class="card-title" id="heading-report">Report site adjustment</h2>
+
+          <div class="field-group">
+            <label for="report-site" class="field-label">Site</label>
+            <input type="text" id="report-site" class="form-control" placeholder="example.com" autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+
+          <div class="switch-row">
+            <label class="switch-label" for="report-include-url">
+              <span class="switch-text">Include full page URL</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="report-include-url" class="switch-input">
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="field-group">
+            <label for="report-issue-type" class="field-label">Issue type</label>
+            <select id="report-issue-type" class="form-control">
+              <option value="Missed non-English text">Missed non-English text</option>
+              <option value="Translated UI, username, or emoji">Translated UI, username, or emoji</option>
+              <option value="Layout or formatting broken">Layout or formatting broken</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="field-group">
+            <label for="report-notes" class="field-label">Details (optional)</label>
+            <textarea id="report-notes" class="form-control report-textarea" rows="3" placeholder="Example text or sanitized HTML snippet"></textarea>
+          </div>
+
+          <p id="report-meta" class="report-meta">Includes version, target language, display mode, and engine.</p>
+
+          <div class="report-actions">
+            <button type="button" id="btn-report-github" class="btn btn-primary">Open GitHub Issue</button>
+            <div class="report-secondary-row">
+              <button type="button" id="btn-report-email" class="btn btn-secondary">Email Draft</button>
+              <button type="button" id="btn-report-copy" class="btn btn-secondary">Copy Report</button>
+            </div>
+          </div>
+
+          <p class="report-privacy-note">Nothing is sent automatically. You review everything before submitting.</p>
         </section>
       </div>
     </section>
