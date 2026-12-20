@@ -11,7 +11,7 @@ XPI_NAME="polyglot-page-translator.xpi"
 rm -f polyglot-page-translator-v*.zip polyglot-page-translator*.xpi
 
 # Package clean archive for AMO upload
-zip -r -FS "$ZIP_NAME" manifest.json background.js lib/ content/ popup/ options/ icons/
+zip -r -FS "$ZIP_NAME" manifest.json background.js lib/ content/ popup/ icons/
 cp "$ZIP_NAME" "$XPI_NAME"
 
 echo "AMO Release Package ready: $DIR/$ZIP_NAME"

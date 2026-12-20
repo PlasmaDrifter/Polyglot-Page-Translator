@@ -1,29 +1,162 @@
 /**
- * Polyglot Page Translator - Popup Logic
+ * Polyglot Page Translator - Unified Popup Logic (Translate + Settings)
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // Tabs
+  const tabs = [
+    document.getElementById('tab-translate'),
+    document.getElementById('tab-settings')
+  ];
+  const panels = [
+    document.getElementById('panel-translate'),
+    document.getElementById('panel-settings')
+  ];
+
+  // Translate view controls
   const selectTargetLang = document.getElementById('select-target-lang');
   const modeReplace = document.getElementById('mode-replace');
   const modeBilingual = document.getElementById('mode-bilingual');
   const btnTranslate = document.getElementById('btn-translate');
-  const btnOptions = document.getElementById('btn-options');
-  const statsPanel = document.getElementById('stats-panel');
+  const btnRestore = document.getElementById('btn-restore');
   const statsTotal = document.getElementById('stats-total');
   const statsList = document.getElementById('stats-list');
   const chkAutoDomain = document.getElementById('chk-auto-domain');
   const autoDomainLabel = document.getElementById('auto-domain-label');
+
+  // Settings view controls
+  const indicatorStyleSelect = document.getElementById('indicator-style-select');
+  const indicatorColorGroup = document.getElementById('indicator-color-group');
+  const indicatorColorInput = document.getElementById('indicator-color-input');
+  const indicatorColorHex = document.getElementById('indicator-color-hex');
+  const swatchButtons = Array.from(document.querySelectorAll('.swatch-btn'));
+  const previewTextWrapper = document.getElementById('preview-text-wrapper');
+  const chkProgressBadge = document.getElementById('chk-progress-badge');
+  const chkProgressPill = document.getElementById('chk-progress-pill');
+  const chkProgressPopup = document.getElementById('chk-progress-popup');
+  const chkAutoAll = document.getElementById('chk-auto-all');
+  const newDomainInput = document.getElementById('new-domain-input');
+  const btnAddDomain = document.getElementById('btn-add-domain');
+  const domainsList = document.getElementById('domains-list');
+  const providerSelect = document.getElementById('provider-select');
+  const libreGroup = document.getElementById('libre-group');
+  const libreUrl = document.getElementById('libre-url');
+  const libreKey = document.getElementById('libre-key');
+  const deeplGroup = document.getElementById('deepl-group');
+  const deeplKey = document.getElementById('deepl-key');
+  const deeplUrl = document.getElementById('deepl-url');
+  const concurrencyInput = document.getElementById('concurrency-input');
+
+  // Footer
   const statusIndicator = document.getElementById('status-indicator');
   const engineBadge = document.getElementById('engine-badge');
 
   let currentTab = null;
   let currentHost = '';
-  let activeSettings = null;
+  let activeSettings = {};
+  let lastStatusText = 'Ready';
+  let lastIsWorking = false;
+  let showPopupProgressPulse = true;
+  let statusResetTimer = null;
+  let colorSaveTimer = null;
+  let engineSaveTimer = null;
 
-  // 1. Populate Target Language Dropdown
+  const PREVIEW_STYLE_CLASSES = [
+    'is-dot-large',
+    'is-dot-small',
+    'is-brackets',
+    'is-arrows',
+    'is-bar',
+    'is-highlight'
+  ];
+
+  function hexToRgba(hex, alpha = 0.18) {
+    let clean = (hex || '').replace('#', '').trim();
+    if (clean.length === 3) {
+      clean = clean.split('').map(c => c + c).join('');
+    }
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+      return `rgba(234, 179, 8, ${alpha})`;
+    }
+    const num = parseInt(clean, 16);
+    const r = (num >> 16) & 255;
+    const g = (num >> 8) & 255;
+    const b = num & 255;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function applyStatusIndicator(text, isWorking = false) {
+    lastStatusText = text;
+    lastIsWorking = Boolean(isWorking);
+    statusIndicator.textContent = text;
+    statusIndicator.classList.remove('is-saved');
+    statusIndicator.classList.toggle('is-working', lastIsWorking && showPopupProgressPulse);
+  }
+
+  function showSavedNotice() {
+    clearTimeout(statusResetTimer);
+    statusIndicator.textContent = 'Saved';
+    statusIndicator.classList.remove('is-working');
+    statusIndicator.classList.add('is-saved');
+    statusResetTimer = setTimeout(() => {
+      statusIndicator.textContent = lastStatusText;
+      statusIndicator.classList.remove('is-saved');
+      statusIndicator.classList.toggle('is-working', lastIsWorking && showPopupProgressPulse);
+    }, 1600);
+  }
+
+  async function persistSettings(partial, notify = true) {
+    activeSettings = { ...activeSettings, ...partial };
+    try {
+      const res = await chrome.runtime.sendMessage({
+        action: 'SET_SETTINGS',
+        settings: partial
+      });
+      if (res && res.settings) {
+        activeSettings = res.settings;
+      }
+      if (notify) {
+        showSavedNotice();
+      }
+    } catch (err) {
+      console.error('Failed to save settings:', err);
+      statusIndicator.textContent = 'Save failed';
+      statusIndicator.classList.remove('is-saved');
+    }
+  }
+
+  // Accessible tab switching with roving tabindex
+  function selectTab(index, moveFocus = false) {
+    tabs.forEach((tab, i) => {
+      const selected = i === index;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.setAttribute('tabindex', selected ? '0' : '-1');
+      panels[i].hidden = !selected;
+    });
+    if (moveFocus) {
+      tabs[index].focus();
+    }
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(index));
+    tab.addEventListener('keydown', (e) => {
+      let nextIndex = null;
+      if (e.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIndex = 0;
+      else if (e.key === 'End') nextIndex = tabs.length - 1;
+
+      if (nextIndex !== null) {
+        e.preventDefault();
+        selectTab(nextIndex, true);
+      }
+    });
+  });
+
+  // 1. Populate target language dropdown
   function populateLanguages(selectedCode = 'en') {
     selectTargetLang.textContent = '';
-    // Sort with common languages first, then alphabetical
     const priority = ['en', 'es', 'fr', 'de', 'ja', 'zh', 'ru', 'pt', 'it', 'ko', 'ar'];
     const sorted = [...SUPPORTED_LANGUAGES].sort((a, b) => {
       const aP = priority.indexOf(a.code);
@@ -45,47 +178,261 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // 2. Fetch Settings and Active Tab
-  try {
-    const settingsResponse = await chrome.runtime.sendMessage({ action: 'GET_SETTINGS' });
-    activeSettings = (settingsResponse && settingsResponse.settings) || {};
-
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    currentTab = tab;
-
-    if (currentTab && currentTab.url) {
-      try {
-        const parsedUrl = new URL(currentTab.url);
-        currentHost = parsedUrl.hostname;
-        autoDomainLabel.textContent = `Always translate ${currentHost}`;
-        const autoDomains = activeSettings.autoTranslateDomains || [];
-        chkAutoDomain.checked = autoDomains.includes(currentHost);
-      } catch (e) {
-        currentHost = '';
-        chkAutoDomain.disabled = true;
-      }
+  // 2. Indicator controls and live preview
+  function updateSwatchSelection(color) {
+    const normalized = (color || '').toLowerCase();
+    for (const btn of swatchButtons) {
+      const match = (btn.getAttribute('data-color') || '').toLowerCase() === normalized;
+      btn.setAttribute('aria-pressed', String(match));
     }
-
-    // Set initial form controls
-    populateLanguages(activeSettings.targetLang || 'en');
-    if (activeSettings.displayMode === 'bilingual') {
-      modeBilingual.checked = true;
-    } else {
-      modeReplace.checked = true;
-    }
-
-    if (activeSettings.provider) {
-      engineBadge.textContent = activeSettings.provider.toUpperCase();
-    }
-
-    // Query active tab state
-    await refreshTabState();
-  } catch (err) {
-    console.error('Initialization error in popup:', err);
-    statusIndicator.textContent = 'Error connecting';
   }
 
-  // 3. Render Detected Languages Stats
+  function updateIndicatorPreview() {
+    const style = indicatorStyleSelect.value || 'dot-large';
+    const color = indicatorColorInput.value || '#eab308';
+    const isNone = style === 'none';
+
+    indicatorColorGroup.hidden = isNone;
+    indicatorColorHex.textContent = color.toLowerCase();
+    updateSwatchSelection(color);
+
+    document.documentElement.style.setProperty('--preview-color', color);
+    document.documentElement.style.setProperty('--preview-highlight-bg', hexToRgba(color, 0.18));
+
+    previewTextWrapper.classList.remove(...PREVIEW_STYLE_CLASSES);
+    if (!isNone) {
+      previewTextWrapper.classList.add(`is-${style}`);
+    }
+  }
+
+  indicatorStyleSelect.addEventListener('change', () => {
+    const style = indicatorStyleSelect.value;
+    updateIndicatorPreview();
+    persistSettings({
+      translationIndicatorStyle: style,
+      showTranslationIndicator: style !== 'none'
+    });
+  });
+
+  indicatorColorInput.addEventListener('input', () => {
+    updateIndicatorPreview();
+    clearTimeout(colorSaveTimer);
+    colorSaveTimer = setTimeout(() => {
+      colorSaveTimer = null;
+      persistSettings({ translationIndicatorColor: indicatorColorInput.value });
+    }, 150);
+  });
+
+  for (const btn of swatchButtons) {
+    btn.addEventListener('click', () => {
+      const color = btn.getAttribute('data-color');
+      if (!color) return;
+      indicatorColorInput.value = color;
+      updateIndicatorPreview();
+      persistSettings({ translationIndicatorColor: color });
+    });
+  }
+
+  // 3. Domain list rendering & management
+  function syncCurrentHostToggle() {
+    if (!currentHost) return;
+    const domains = Array.isArray(activeSettings.autoTranslateDomains)
+      ? activeSettings.autoTranslateDomains
+      : [];
+    chkAutoDomain.checked = domains.some(d => {
+      const clean = String(d || '').trim().toLowerCase().replace(/^\*\./, '');
+      return Boolean(clean) && (currentHost === clean || currentHost.endsWith(`.${clean}`));
+    });
+  }
+
+  function renderDomains(domains = []) {
+    domainsList.textContent = '';
+    if (!domains || domains.length === 0) {
+      const emptyDiv = document.createElement('div');
+      emptyDiv.className = 'domains-empty';
+      emptyDiv.textContent = 'No domains configured.';
+      domainsList.appendChild(emptyDiv);
+      return;
+    }
+
+    for (const domain of domains) {
+      const item = document.createElement('div');
+      item.className = 'domain-item';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'domain-name';
+      nameSpan.textContent = domain;
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'domain-delete-btn';
+      deleteBtn.textContent = '×';
+      deleteBtn.setAttribute('aria-label', `Remove ${domain}`);
+
+      deleteBtn.addEventListener('click', async () => {
+        const updated = (activeSettings.autoTranslateDomains || []).filter(d => d !== domain);
+        renderDomains(updated);
+        await persistSettings({ autoTranslateDomains: updated });
+        syncCurrentHostToggle();
+      });
+
+      item.appendChild(nameSpan);
+      item.appendChild(deleteBtn);
+      domainsList.appendChild(item);
+    }
+  }
+
+  async function handleAddDomain() {
+    let val = newDomainInput.value.trim().toLowerCase();
+    if (!val) return;
+    val = val.replace(/^[a-zA-Z]+:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
+    if (!val) return;
+
+    const current = Array.isArray(activeSettings.autoTranslateDomains)
+      ? [...activeSettings.autoTranslateDomains]
+      : [];
+    if (!current.includes(val)) {
+      current.push(val);
+      renderDomains(current);
+      newDomainInput.value = '';
+      await persistSettings({ autoTranslateDomains: current });
+      syncCurrentHostToggle();
+    } else {
+      newDomainInput.value = '';
+    }
+  }
+
+  btnAddDomain.addEventListener('click', handleAddDomain);
+  newDomainInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      handleAddDomain();
+    }
+  });
+
+  chkProgressBadge.addEventListener('change', () => {
+    persistSettings({ showBadgeProgress: chkProgressBadge.checked });
+  });
+
+  chkProgressPill.addEventListener('change', () => {
+    persistSettings({ showPageProgressPill: chkProgressPill.checked });
+  });
+
+  chkProgressPopup.addEventListener('change', () => {
+    showPopupProgressPulse = chkProgressPopup.checked;
+    statusIndicator.classList.toggle('is-working', lastIsWorking && showPopupProgressPulse);
+    persistSettings({ showPopupProgressPulse });
+  });
+
+  chkAutoAll.addEventListener('change', () => {
+    persistSettings({ autoTranslateAllPages: chkAutoAll.checked });
+  });
+
+  // 4. Engine settings
+  function updateProviderVisibility() {
+    const provider = providerSelect.value;
+    libreGroup.hidden = provider !== 'libretranslate';
+    deeplGroup.hidden = provider !== 'deepl';
+    engineBadge.textContent = provider.toUpperCase();
+  }
+
+  providerSelect.addEventListener('change', () => {
+    updateProviderVisibility();
+    persistSettings({ provider: providerSelect.value });
+  });
+
+  function scheduleEngineTextSave() {
+    clearTimeout(engineSaveTimer);
+    engineSaveTimer = setTimeout(() => {
+      engineSaveTimer = null;
+      saveEngineFields();
+    }, 400);
+  }
+
+  function saveEngineFields() {
+    clearTimeout(engineSaveTimer);
+    engineSaveTimer = null;
+    const rawConcurrency = parseInt(concurrencyInput.value, 10);
+    const concurrencyLimit = Number.isFinite(rawConcurrency)
+      ? Math.max(1, Math.min(12, rawConcurrency))
+      : 6;
+    if (String(concurrencyLimit) !== concurrencyInput.value) {
+      concurrencyInput.value = String(concurrencyLimit);
+    }
+
+    persistSettings({
+      libreTranslateUrl: libreUrl.value.trim(),
+      libreTranslateApiKey: libreKey.value.trim(),
+      deeplApiKey: deeplKey.value.trim(),
+      deeplApiUrl: deeplUrl.value,
+      concurrencyLimit
+    });
+  }
+
+  window.addEventListener('pagehide', () => {
+    if (colorSaveTimer !== null) {
+      clearTimeout(colorSaveTimer);
+      colorSaveTimer = null;
+      persistSettings({ translationIndicatorColor: indicatorColorInput.value }, false);
+    }
+    if (engineSaveTimer !== null) {
+      saveEngineFields();
+    }
+  });
+
+  libreUrl.addEventListener('input', scheduleEngineTextSave);
+  libreKey.addEventListener('input', scheduleEngineTextSave);
+  deeplKey.addEventListener('input', scheduleEngineTextSave);
+  libreUrl.addEventListener('blur', saveEngineFields);
+  libreKey.addEventListener('blur', saveEngineFields);
+  deeplKey.addEventListener('blur', saveEngineFields);
+  deeplUrl.addEventListener('change', saveEngineFields);
+  concurrencyInput.addEventListener('change', saveEngineFields);
+
+  // Accessible password show/hide toggles
+  document.querySelectorAll('.password-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-target');
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', String(show));
+      btn.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key');
+    });
+  });
+
+  // 5. Translate tab controls
+  selectTargetLang.addEventListener('change', () => {
+    persistSettings({ targetLang: selectTargetLang.value });
+  });
+
+  function onDisplayModeChange() {
+    const displayMode = modeBilingual.checked ? 'bilingual' : 'replace';
+    persistSettings({ displayMode });
+  }
+  modeReplace.addEventListener('change', onDisplayModeChange);
+  modeBilingual.addEventListener('change', onDisplayModeChange);
+
+  chkAutoDomain.addEventListener('change', async () => {
+    if (!currentHost) return;
+    let domains = Array.isArray(activeSettings.autoTranslateDomains)
+      ? [...activeSettings.autoTranslateDomains]
+      : [];
+
+    if (chkAutoDomain.checked) {
+      if (!domains.includes(currentHost)) domains.push(currentHost);
+    } else {
+      domains = domains.filter(d => {
+        const clean = String(d || '').trim().toLowerCase().replace(/^\*\./, '');
+        return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
+      });
+    }
+
+    renderDomains(domains);
+    await persistSettings({ autoTranslateDomains: domains });
+  });
+
   function renderStats(stats) {
     statsList.textContent = '';
     if (!stats || !stats.languages || Object.keys(stats.languages).length === 0) {
@@ -98,16 +445,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     statsTotal.textContent = `${stats.total} Blocks`;
-
     const sortedEntries = Object.entries(stats.languages).sort((a, b) => b[1] - a[1]);
 
     for (const [code, count] of sortedEntries) {
       const chip = document.createElement('div');
       chip.className = 'stats-chip';
-      const langName = getLanguageName(code);
 
       const nameSpan = document.createElement('span');
-      nameSpan.textContent = langName;
+      nameSpan.textContent = getLanguageName(code);
 
       const countSpan = document.createElement('span');
       countSpan.className = 'stats-chip-count';
@@ -119,22 +464,65 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // 4. Refresh State from Content Script or Background
+  function formatWorkingStatus(progress) {
+    if (!progress || !progress.totalBatches || progress.totalBatches <= 1) {
+      return 'Translating...';
+    }
+    const step = Math.min((progress.completedBatches || 0) + 1, progress.totalBatches);
+    return `Translating ${step}/${progress.totalBatches}...`;
+  }
+
+  function updateUIWithState(state) {
+    clearTimeout(statusResetTimer);
+    if (state.isTranslating) {
+      applyStatusIndicator(formatWorkingStatus(state.progress), true);
+      btnTranslate.disabled = true;
+      btnRestore.hidden = true;
+    } else if (state.isTranslated) {
+      applyStatusIndicator('Page translated', false);
+      btnTranslate.disabled = false;
+      btnTranslate.textContent = 'Re-translate';
+      btnRestore.hidden = false;
+    } else {
+      applyStatusIndicator('Ready', false);
+      btnTranslate.disabled = false;
+      btnTranslate.textContent = 'Translate Page';
+      btnRestore.hidden = true;
+    }
+
+    if (state.targetLang && state.isTranslated) {
+      selectTargetLang.value = state.targetLang;
+    }
+    if (state.displayMode && state.isTranslated) {
+      if (state.displayMode === 'bilingual') modeBilingual.checked = true;
+      else modeReplace.checked = true;
+    }
+
+    renderStats(state.stats);
+  }
+
+  // Receive live progress updates pushed from the active tab's content script
+  chrome.runtime.onMessage.addListener((message, sender) => {
+    if (message && message.action === 'UPDATE_TAB_STATE' && message.state) {
+      if (currentTab && sender.tab && sender.tab.id === currentTab.id) {
+        updateUIWithState(message.state);
+      }
+    }
+  });
+
   async function refreshTabState() {
     if (!currentTab || !currentTab.id) return;
 
     try {
-      // Try asking content script directly
       const status = await chrome.tabs.sendMessage(currentTab.id, { action: 'GET_STATUS' });
       if (status) {
         updateUIWithState(status);
         return;
       }
     } catch (e) {
-      // Content script may not be loaded or page is restricted
+      // Content script unavailable on restricted pages
     }
 
-    // Fallback: check background state tracker
     try {
       const bgState = await chrome.runtime.sendMessage({ action: 'GET_TAB_STATE', tabId: currentTab.id });
       if (bgState && bgState.state) {
@@ -145,96 +533,102 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function updateUIWithState(state) {
-    if (state.isTranslating) {
-      statusIndicator.textContent = 'Translating...';
-      btnTranslate.disabled = true;
-    } else if (state.isTranslated) {
-      statusIndicator.textContent = 'Page Translated';
-      btnTranslate.disabled = false;
-      btnTranslate.textContent = 'Re-translate';
-    } else {
-      statusIndicator.textContent = 'Ready';
-      btnTranslate.disabled = false;
-      btnTranslate.textContent = 'Translate Page';
-    }
-
-    if (state.targetLang) {
-      selectTargetLang.value = state.targetLang;
-    }
-
-    if (state.displayMode) {
-      if (state.displayMode === 'bilingual') modeBilingual.checked = true;
-      else modeReplace.checked = true;
-    }
-
-    renderStats(state.stats);
-  }
-
-  // 5. Handle Translate Click
   btnTranslate.addEventListener('click', async () => {
     if (!currentTab || !currentTab.id) return;
 
     const targetLang = selectTargetLang.value;
-    const displayMode = modeReplace.checked ? 'replace' : 'bilingual';
+    const displayMode = modeBilingual.checked ? 'bilingual' : 'replace';
 
-    statusIndicator.textContent = 'Translating...';
+    applyStatusIndicator('Translating...', true);
     btnTranslate.disabled = true;
 
-    // Save choice to settings
-    await chrome.runtime.sendMessage({
-      action: 'SET_SETTINGS',
-      settings: { targetLang, displayMode }
-    });
+    await persistSettings({ targetLang, displayMode }, false);
 
     try {
-      // Send translation command to content script
       await chrome.tabs.sendMessage(currentTab.id, {
         action: 'TRANSLATE_PAGE',
         targetLang,
         displayMode
       });
 
-      // Poll briefly to update stats
-      setTimeout(async () => {
-        await refreshTabState();
-      }, 800);
-      setTimeout(async () => {
-        await refreshTabState();
-      }, 2000);
+      setTimeout(refreshTabState, 1200);
     } catch (err) {
       console.error('Failed to dispatch translation:', err);
-      statusIndicator.textContent = 'Cannot translate this page';
+      applyStatusIndicator('Cannot translate this page', false);
       btnTranslate.disabled = false;
     }
   });
 
-  // 7. Auto-domain Toggle
-  chkAutoDomain.addEventListener('change', async () => {
-    if (!currentHost) return;
+  btnRestore.addEventListener('click', async () => {
+    if (!currentTab || !currentTab.id) return;
 
-    const res = await chrome.runtime.sendMessage({ action: 'GET_SETTINGS' });
-    const settings = (res && res.settings) || {};
-    let autoDomains = settings.autoTranslateDomains || [];
-
-    if (chkAutoDomain.checked) {
-      if (!autoDomains.includes(currentHost)) autoDomains.push(currentHost);
-    } else {
-      autoDomains = autoDomains.filter(d => d !== currentHost);
-    }
-
-    await chrome.runtime.sendMessage({
-      action: 'SET_SETTINGS',
-      settings: { autoTranslateDomains: autoDomains }
-    });
-  });
-
-  // 8. Open Options Page
-  btnOptions.addEventListener('click', () => {
-    if (chrome.runtime.openOptionsPage) {
-      chrome.runtime.openOptionsPage();
-    } else {
-      window.open(chrome.runtime.getURL('options/options.html'));
+    try {
+      await chrome.tabs.sendMessage(currentTab.id, { action: 'RESTORE_PAGE' });
+      setTimeout(refreshTabState, 150);
+    } catch (err) {
+      console.error('Failed to restore page:', err);
     }
   });
+
+  // 6. Initialize popup state from settings + active tab
+  try {
+    const settingsResponse = await chrome.runtime.sendMessage({ action: 'GET_SETTINGS' });
+    activeSettings = (settingsResponse && settingsResponse.settings) || {};
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    currentTab = tab;
+
+    if (currentTab && currentTab.url) {
+      try {
+        const parsedUrl = new URL(currentTab.url);
+        if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
+          currentHost = parsedUrl.hostname.toLowerCase();
+          autoDomainLabel.textContent = `Always translate ${currentHost}`;
+          syncCurrentHostToggle();
+        } else {
+          chkAutoDomain.disabled = true;
+        }
+      } catch (e) {
+        currentHost = '';
+        chkAutoDomain.disabled = true;
+      }
+    } else {
+      chkAutoDomain.disabled = true;
+    }
+
+    populateLanguages(activeSettings.targetLang || 'en');
+    if (activeSettings.displayMode === 'bilingual') {
+      modeBilingual.checked = true;
+    } else {
+      modeReplace.checked = true;
+    }
+
+    const effectiveStyle = activeSettings.showTranslationIndicator === false
+      ? 'none'
+      : (activeSettings.translationIndicatorStyle || 'dot-large');
+    indicatorStyleSelect.value = effectiveStyle;
+    indicatorColorInput.value = activeSettings.translationIndicatorColor || '#eab308';
+    updateIndicatorPreview();
+
+    chkProgressBadge.checked = activeSettings.showBadgeProgress !== false;
+    chkProgressPill.checked = activeSettings.showPageProgressPill !== false;
+    showPopupProgressPulse = activeSettings.showPopupProgressPulse !== false;
+    chkProgressPopup.checked = showPopupProgressPulse;
+
+    chkAutoAll.checked = Boolean(activeSettings.autoTranslateAllPages);
+    renderDomains(activeSettings.autoTranslateDomains || []);
+
+    providerSelect.value = activeSettings.provider || 'google';
+    libreUrl.value = activeSettings.libreTranslateUrl || 'https://translate.argosopentech.com';
+    libreKey.value = activeSettings.libreTranslateApiKey || '';
+    deeplKey.value = activeSettings.deeplApiKey || '';
+    deeplUrl.value = activeSettings.deeplApiUrl || 'https://api-free.deepl.com';
+    concurrencyInput.value = String(activeSettings.concurrencyLimit || 6);
+    updateProviderVisibility();
+
+    await refreshTabState();
+  } catch (err) {
+    console.error('Initialization error in popup:', err);
+    statusIndicator.textContent = 'Error connecting';
+  }
 });

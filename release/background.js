@@ -30,9 +30,80 @@ const DEFAULT_SETTINGS = {
   deeplApiUrl: 'https://api-free.deepl.com',
   showLanguageBadges: true,
   showOriginalOnHover: true,
+  showTranslationIndicator: true,
+  translationIndicatorStyle: 'dot-large',
+  translationIndicatorColor: '#eab308',
+  showBadgeProgress: true,
+  showPageProgressPill: true,
+  showPopupProgressPulse: true,
   autoTranslateAllPages: false,
   autoTranslateDomains: []
 };
+
+// Delayed toolbar badge timers & active set: prevents flicker on fast cached runs
+const badgeTimers = new Map();
+const activeBadgeTabs = new Set();
+
+function formatBadgeText(progress) {
+  if (!progress || !progress.totalBatches || progress.totalBatches <= 1) {
+    return '...';
+  }
+  const done = progress.completedBatches || 0;
+  const total = progress.totalBatches;
+  if (total <= 9) {
+    return `${Math.min(done + 1, total)}/${total}`;
+  }
+  return `${Math.min(99, Math.round((done / total) * 100))}%`;
+}
+
+function clearTabBadge(tabId) {
+  if (!tabId) return;
+  const timer = badgeTimers.get(tabId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    badgeTimers.delete(tabId);
+  }
+  activeBadgeTabs.delete(tabId);
+  if (chrome.action && chrome.action.setBadgeText) {
+    chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+  }
+}
+
+function applyTabBadge(tabId, text) {
+  if (!chrome.action || !chrome.action.setBadgeText) return;
+  chrome.action.setBadgeText({ tabId, text }).catch(() => {});
+  if (chrome.action.setBadgeBackgroundColor) {
+    chrome.action.setBadgeBackgroundColor({ tabId, color: '#2563eb' }).catch(() => {});
+  }
+  if (chrome.action.setBadgeTextColor) {
+    chrome.action.setBadgeTextColor({ tabId, color: '#ffffff' }).catch(() => {});
+  }
+  activeBadgeTabs.add(tabId);
+}
+
+function updateTabBadge(tabId, state, settings) {
+  if (!tabId || !chrome.action) return;
+  if (!settings || settings.showBadgeProgress === false || !state || !state.isTranslating) {
+    clearTabBadge(tabId);
+    return;
+  }
+
+  const badgeText = formatBadgeText(state.progress);
+  if (activeBadgeTabs.has(tabId)) {
+    applyTabBadge(tabId, badgeText);
+    return;
+  }
+
+  if (badgeTimers.has(tabId)) return;
+  const timer = setTimeout(() => {
+    badgeTimers.delete(tabId);
+    const latest = tabStates.get(tabId);
+    if (latest && latest.isTranslating) {
+      applyTabBadge(tabId, formatBadgeText(latest.progress));
+    }
+  }, 150);
+  badgeTimers.set(tabId, timer);
+}
 
 // Concurrency Semaphore
 class RequestQueue {
@@ -219,6 +290,41 @@ async function translateWithDeepL(text, targetLang, settings) {
 }
 
 /**
+ * Checks whether a returned translation indicates the source text is already in targetLang.
+ */
+function isResultAlreadyTarget(originalText, res, targetLang) {
+  const detectedBase = (res.detectedLang || '').toLowerCase().split('-')[0];
+  const targetBase = (targetLang || 'en').toLowerCase().split('-')[0];
+  const isIdentical = originalText.trim().toLowerCase() === (res.translatedText || '').trim().toLowerCase();
+  return detectedBase === targetBase && isIdentical;
+}
+
+/**
+ * Splits items into batches constrained by both item count and total text length.
+ */
+function buildTranslationChunks(items, maxItems = 25, maxChars = 8000) {
+  const chunks = [];
+  let current = [];
+  let currentChars = 0;
+
+  for (const item of items) {
+    const len = (item.text || '').length;
+    if (current.length > 0 && (current.length >= maxItems || currentChars + len > maxChars)) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(item);
+    currentChars += len;
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+/**
  * Dispatches translation through queue and chosen provider
  */
 async function translateSnippet(text, targetLang, settings) {
@@ -236,7 +342,9 @@ async function translateSnippet(text, targetLang, settings) {
     } else {
       result = await translateWithGoogle(text, targetLang);
     }
-    setCache(settings.provider, targetLang, text, result);
+    if (result && result.translatedText) {
+      setCache(settings.provider, targetLang, text, result);
+    }
     return result;
   };
 
@@ -247,7 +355,7 @@ async function translateSnippet(text, targetLang, settings) {
  * Google Translate Batch API (using clients5 endpoint with dict-chrome-ex client)
  * Sends multiple texts in a single POST request while retaining independent language detection.
  */
-async function translateWithGoogleBatch(texts, targetLang) {
+async function translateWithGoogleBatch(texts, targetLang, attempt = 0) {
   if (texts.length === 0) return [];
 
   const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${encodeURIComponent(targetLang)}`;
@@ -262,15 +370,32 @@ async function translateWithGoogleBatch(texts, targetLang) {
     body: params.toString()
   });
 
+  if ((response.status === 429 || response.status >= 500) && attempt < 1) {
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return translateWithGoogleBatch(texts, targetLang, attempt + 1);
+  }
+
   if (!response.ok) {
     throw new Error(`Google batch translate error: HTTP ${response.status}`);
   }
 
   const data = await response.json();
-  return data.map(item => ({
-    translatedText: (item && item[0] ? item[0] : '').trim(),
-    detectedLang: (item && item[1] ? item[1] : 'unknown').toLowerCase()
-  }));
+  if (!Array.isArray(data)) {
+    throw new Error('Google batch translate returned unexpected response format');
+  }
+
+  return data.map(item => {
+    if (typeof item === 'string') {
+      return { translatedText: item.trim(), detectedLang: 'unknown' };
+    }
+    if (Array.isArray(item)) {
+      return {
+        translatedText: (typeof item[0] === 'string' ? item[0] : '').trim(),
+        detectedLang: (typeof item[1] === 'string' ? item[1] : 'unknown').toLowerCase()
+      };
+    }
+    return { translatedText: '', detectedLang: 'unknown' };
+  });
 }
 
 /**
@@ -285,16 +410,13 @@ async function translateBatch(items, targetLang, settings) {
 
   for (const item of items) {
     const cached = getCached(settings.provider, targetLang, item.text);
-    if (cached) {
-      const isTarget = cached.detectedLang.toLowerCase().split('-')[0] === targetLang.toLowerCase().split('-')[0];
-      const isIdentical = item.text.trim().toLowerCase() === cached.translatedText.toLowerCase();
-
+    if (cached && cached.translatedText) {
       resultsMap.set(item.id, {
         id: item.id,
         originalText: item.text,
         translatedText: cached.translatedText,
         detectedLang: cached.detectedLang,
-        isAlreadyTargetLang: isTarget && isIdentical
+        isAlreadyTargetLang: isResultAlreadyTarget(item.text, cached, targetLang)
       });
     } else {
       unCachedItems.push(item);
@@ -304,29 +426,35 @@ async function translateBatch(items, targetLang, settings) {
   // 2. Translate un-cached items
   if (unCachedItems.length > 0) {
     if (settings.provider === 'google') {
-      // Chunk into batches of up to 25 items for fast and safe single-request transmission
-      const BATCH_SIZE = 25;
-      for (let i = 0; i < unCachedItems.length; i += BATCH_SIZE) {
-        const chunk = unCachedItems.slice(i, i + BATCH_SIZE);
+      const chunks = buildTranslationChunks(unCachedItems, 25, 8000);
+      for (const chunk of chunks) {
         const texts = chunk.map(c => c.text);
 
         try {
           const batchResults = await translateWithGoogleBatch(texts, targetLang);
           for (let j = 0; j < chunk.length; j++) {
             const item = chunk[j];
-            const res = batchResults[j] || { translatedText: item.text, detectedLang: 'unknown' };
+            const res = batchResults[j];
+
+            if (!res || !res.translatedText) {
+              resultsMap.set(item.id, {
+                id: item.id,
+                originalText: item.text,
+                translatedText: item.text,
+                detectedLang: 'unknown',
+                error: 'Missing or empty translation in batch response'
+              });
+              continue;
+            }
 
             setCache(settings.provider, targetLang, item.text, res);
-
-            const isTarget = res.detectedLang.toLowerCase().split('-')[0] === targetLang.toLowerCase().split('-')[0];
-            const isIdentical = item.text.trim().toLowerCase() === res.translatedText.toLowerCase();
 
             resultsMap.set(item.id, {
               id: item.id,
               originalText: item.text,
               translatedText: res.translatedText,
               detectedLang: res.detectedLang,
-              isAlreadyTargetLang: isTarget && isIdentical
+              isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
             });
           }
         } catch (err) {
@@ -335,15 +463,23 @@ async function translateBatch(items, targetLang, settings) {
           await Promise.all(chunk.map(async (item) => {
             try {
               const res = await translateSnippet(item.text, targetLang, settings);
-              const isTarget = res.detectedLang.toLowerCase().split('-')[0] === targetLang.toLowerCase().split('-')[0];
-              const isIdentical = item.text.trim().toLowerCase() === res.translatedText.toLowerCase();
+              if (!res || !res.translatedText) {
+                resultsMap.set(item.id, {
+                  id: item.id,
+                  originalText: item.text,
+                  translatedText: item.text,
+                  detectedLang: 'unknown',
+                  error: 'Empty translation returned'
+                });
+                return;
+              }
 
               resultsMap.set(item.id, {
                 id: item.id,
                 originalText: item.text,
                 translatedText: res.translatedText,
                 detectedLang: res.detectedLang,
-                isAlreadyTargetLang: isTarget && isIdentical
+                isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
               });
             } catch (singleErr) {
               resultsMap.set(item.id, {
@@ -362,15 +498,23 @@ async function translateBatch(items, targetLang, settings) {
       await Promise.all(unCachedItems.map(async (item) => {
         try {
           const res = await translateSnippet(item.text, targetLang, settings);
-          const isTarget = res.detectedLang.toLowerCase().split('-')[0] === targetLang.toLowerCase().split('-')[0];
-          const isIdentical = item.text.trim().toLowerCase() === res.translatedText.toLowerCase();
+          if (!res || !res.translatedText) {
+            resultsMap.set(item.id, {
+              id: item.id,
+              originalText: item.text,
+              translatedText: item.text,
+              detectedLang: 'unknown',
+              error: 'Empty translation returned'
+            });
+            return;
+          }
 
           resultsMap.set(item.id, {
             id: item.id,
             originalText: item.text,
             translatedText: res.translatedText,
             detectedLang: res.detectedLang,
-            isAlreadyTargetLang: isTarget && isIdentical
+            isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
           });
         } catch (singleErr) {
           resultsMap.set(item.id, {
@@ -390,7 +534,8 @@ async function translateBatch(items, targetLang, settings) {
     id: item.id,
     originalText: item.text,
     translatedText: item.text,
-    detectedLang: 'unknown'
+    detectedLang: 'unknown',
+    error: 'Missing translation result'
   });
 }
 
@@ -446,11 +591,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true, settings });
       } else if (message.action === 'SET_SETTINGS') {
         const updated = await saveSettings(message.settings);
+        if (updated.showBadgeProgress === false) {
+          for (const id of new Set([...tabStates.keys(), ...badgeTimers.keys(), ...activeBadgeTabs])) {
+            clearTabBadge(id);
+          }
+        }
         sendResponse({ success: true, settings: updated });
       } else if (message.action === 'UPDATE_TAB_STATE') {
         const tabId = sender.tab ? sender.tab.id : message.tabId;
         if (tabId) {
           tabStates.set(tabId, message.state);
+          const settings = await getSettings();
+          updateTabBadge(tabId, message.state, settings);
         }
         sendResponse({ success: true });
       } else if (message.action === 'GET_TAB_STATE') {
@@ -469,7 +621,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true; // Keep message channel open for async response
 });
 
+// Clear stale state & badge when navigating to a new page
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'loading') {
+    tabStates.delete(tabId);
+    clearTabBadge(tabId);
+  }
+});
+
 // Clean up state when tab is closed
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabStates.delete(tabId);
+  clearTabBadge(tabId);
 });

@@ -7,13 +7,14 @@ Unlike standard translation tools that assume a single source language for an en
 ## Features
 
 - **Multi-Language Detection**: Detects and translates distinct languages across different sections of a single page in one pass.
-- **Dual Display Modes**:
+- **Dual Display Modes & Custom Indicators**:
   - *In-Place Replacement*: Replaces foreign text directly in the page while keeping original styling intact.
+  - *Custom Translation Indicators*: Selectable indicator styles (none, dots, brackets, arrows, accent bar, highlight glow) with custom color picker to distinguish translated content.
   - *Bilingual View*: Inserts translated text alongside the original with source language tags (`[FR → EN]`, `[JA → EN]`) for side-by-side reading.
 - **Automatic Translation & Always-Translate Domain List**:
   - Automatically translates pages on load if desired.
-  - Configure specific domains to always translate automatically, or enable the global automatic translation setting in the Options page.
-- **Layout & SPA Protection**: Full compatibility with modern web frameworks and custom Web Components (Reddit `<shreddit-*>`, social feeds, dynamic forums) without breaking layouts, navigation menus, or code blocks.
+  - Configure specific domains to always translate automatically, or enable global automatic translation from the Settings tab in the popup.
+- **Layout & Web Component Protection**: Full compatibility with modern web frameworks and custom Web Components (Reddit `<shreddit-*>`, social feeds, dynamic forums) without breaking layouts, flairs, vote counters, author bylines, or code blocks.
 - **High-Throughput Batch Translation**: Batches requests with independent per-item language detection, avoiding HTTP 429 rate limits and speeding up full-page translation.
 - **Context Menu & Selection Tool**: Right-click anywhere to trigger "Translate Page" or highlight specific text to translate on demand.
 - **Zero Telemetry**: No tracking, analytics, or background data collection.
@@ -27,8 +28,7 @@ polyglot-page-translator/
 │   ├── background.js          # Background service worker & queue
 │   ├── lib/                   # Language dictionary and text processing
 │   ├── content/               # DOM parser and content scripts
-│   ├── popup/                 # Extension popup interface
-│   ├── options/               # Extension settings page
+│   ├── popup/                 # Extension popup (Translate + Settings)
 │   ├── icons/                 # Extension icons
 │   ├── build.sh               # Packaging script for AMO ZIP and XPI
 │   └── AMO_RELEASE_NOTES.md   # AMO Release Notes
@@ -48,5 +48,5 @@ To generate clean ZIP and XPI archives for submission:
 cd release && ./build.sh
 ```
 This produces:
-- `polyglot-page-translator-v0.3.2.zip` (for upload to the Mozilla Add-on Developer Hub)
+- `polyglot-page-translator-v0.4.0.zip` (for upload to the Mozilla Add-on Developer Hub)
 - `polyglot-page-translator.xpi` (for local standalone installation)

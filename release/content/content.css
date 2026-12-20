@@ -68,14 +68,112 @@
   }
 }
 
-/* In-place Replaced Text Highlight & Hover */
+/* In-place Replaced Text Base */
 .polyglot-replaced {
   position: relative;
-  transition: background-color 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+  cursor: help;
 }
 
-.polyglot-replaced[data-polyglot-detected]:hover {
-  background-color: rgba(37, 99, 235, 0.06);
+.polyglot-replaced[data-polyglot-detected][class*="polyglot-indicator-"]:hover {
+  background-color: var(--polyglot-hover-tint, rgba(234, 179, 8, 0.12));
+  border-radius: 2px;
+}
+
+/* 1. Large Dot (●) */
+.polyglot-replaced.polyglot-indicator-dot-large::before,
+.polyglot-replaced.polyglot-indicator-dot-large::after {
+  content: "●";
+  display: inline-block;
+  color: var(--polyglot-dot-color, #eab308) !important;
+  -webkit-text-fill-color: var(--polyglot-dot-color, #eab308) !important;
+  font-size: 1.05em;
+  line-height: 1;
+  margin: 0 4px;
+  vertical-align: middle;
+  user-select: none;
+  pointer-events: none;
+  filter: none !important;
+}
+
+/* 2. Small Dot (•) */
+.polyglot-replaced.polyglot-indicator-dot-small::before,
+.polyglot-replaced.polyglot-indicator-dot-small::after {
+  content: "•";
+  display: inline-block;
+  color: var(--polyglot-dot-color, #eab308) !important;
+  -webkit-text-fill-color: var(--polyglot-dot-color, #eab308) !important;
+  font-size: 0.9em;
+  line-height: 1;
+  margin: 0 3px;
+  vertical-align: baseline;
+  user-select: none;
+  pointer-events: none;
+  font-weight: 700;
+  filter: none !important;
+}
+
+/* 3. Corner Brackets (⌜ ... ⌟) */
+.polyglot-replaced.polyglot-indicator-brackets::before {
+  content: "⌜";
+  display: inline-block;
+  color: var(--polyglot-dot-color, #eab308) !important;
+  -webkit-text-fill-color: var(--polyglot-dot-color, #eab308) !important;
+  font-size: 1.1em;
+  line-height: 1;
+  margin-right: 3px;
+  vertical-align: baseline;
+  user-select: none;
+  pointer-events: none;
+  font-weight: 700;
+  filter: none !important;
+}
+
+.polyglot-replaced.polyglot-indicator-brackets::after {
+  content: "⌟";
+  display: inline-block;
+  color: var(--polyglot-dot-color, #eab308) !important;
+  -webkit-text-fill-color: var(--polyglot-dot-color, #eab308) !important;
+  font-size: 1.1em;
+  line-height: 1;
+  margin-left: 3px;
+  vertical-align: baseline;
+  user-select: none;
+  pointer-events: none;
+  font-weight: 700;
+  filter: none !important;
+}
+
+/* 4. Translate Arrows (⇄ ... ⇄) */
+.polyglot-replaced.polyglot-indicator-arrows::before,
+.polyglot-replaced.polyglot-indicator-arrows::after {
+  content: "⇄";
+  display: inline-block;
+  color: var(--polyglot-dot-color, #eab308) !important;
+  -webkit-text-fill-color: var(--polyglot-dot-color, #eab308) !important;
+  font-size: 0.95em;
+  line-height: 1;
+  margin: 0 4px;
+  vertical-align: baseline;
+  user-select: none;
+  pointer-events: none;
+  font-weight: 600;
+  filter: none !important;
+}
+
+/* 5. Left Accent Bar */
+.polyglot-replaced.polyglot-indicator-bar {
+  border-left: 3.5px solid var(--polyglot-dot-color, #eab308) !important;
+  padding-left: 6px;
+  margin-left: 2px;
+  display: inline-block;
+}
+
+/* 6. Soft Highlight Glow */
+.polyglot-replaced.polyglot-indicator-highlight {
+  background-color: var(--polyglot-highlight-bg, rgba(234, 179, 8, 0.18)) !important;
+  border-radius: 3px;
+  padding: 1px 4px;
 }
 
 /* Text Unit Wrapper for Inline Runs */
@@ -145,4 +243,89 @@
   justify-content: flex-end;
   gap: 6px;
   margin-top: 8px;
+}
+
+/* Ephemeral In-Page Processing Pill */
+#polyglot-progress-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483646;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(8px);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#polyglot-progress-pill.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#polyglot-progress-pill.is-hiding {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+#polyglot-progress-pill .polyglot-progress-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #2563eb;
+  flex-shrink: 0;
+  animation: polyglot-progress-pulse 1.1s ease-in-out infinite;
+}
+
+@media (prefers-color-scheme: dark) {
+  #polyglot-progress-pill {
+    background: rgba(15, 23, 42, 0.92);
+    color: #f1f5f9;
+    border-color: rgba(100, 116, 139, 0.45);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  }
+
+  #polyglot-progress-pill .polyglot-progress-dot {
+    background-color: #60a5fa;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #polyglot-progress-pill {
+    transition: opacity 0.12s ease;
+    transform: none;
+  }
+
+  #polyglot-progress-pill.is-hiding {
+    transform: none;
+  }
+
+  #polyglot-progress-pill .polyglot-progress-dot {
+    animation: none;
+  }
+}
+
+@keyframes polyglot-progress-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
 }

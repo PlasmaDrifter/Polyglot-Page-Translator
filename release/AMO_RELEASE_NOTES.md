@@ -1,33 +1,26 @@
-# Polyglot Page Translator v0.3.2 - AMO Notes
+# Polyglot Page Translator v0.4.0
 
-What's New in Version 0.3.2:
+Simple release notes for AMO and GitHub (`v0.4.0`).
 
-- Automatic Translation Options & Domain List:
-  Added a master toggle to automatically translate all webpages on load, as well as an interactive website list editor in Options to easily add and remove specific domains.
-- Options Page Aesthetic & Favicon:
-  Added favicon to the settings tab and updated header branding with extension icon and clear labeling. Fixed an options initialization issue to ensure configured domain lists render reliably on every visit.
+## What's New in Version 0.4.0
 
-- Strict Script & Internal Asset Isolation:
-  Completely blocks modern SPA inline `<script>` tags, template loaders, and framework module scripts (such as Reddit's internal `SML.load` lazy-bundle loaders) from being parsed or injected into the page as text.
-
-- Code & Syntax Heuristic Filter:
-  Added intelligent syntax detection to reject raw JavaScript closures, functions, JSON payloads, and code-dense snippets from being treated as translatable human prose.
-
-- Enhanced Web Component & SPA Layout Protection:
-  Added intelligent custom element classification and structural element safeguards. Web components (such as modern Reddit's `<shreddit-*>` and `<faceplate-*>` tags) are now strictly recognized as independent structural boundaries. Prevents layout containers from being improperly flattened into single plain-text blocks.
-
-- Precision Leaf-Level DOM Targeting:
-  Enforced strict phrasing tag analysis (`<a>`, `<b>`, `<i>`, `<span>`). Translation targets leaf content directly while leaving top-level containers, navigation chrome, and interactive post controls intact.
-  Switched to the high-performance multi-query batch endpoint (`clients5.google.com/translate_a/t?client=dict-chrome-ex`), bundling requests in batches of 25 with independent per-item language detection. Completely eliminates HTTP 429 rate limiting and dramatically speeds up full-page translation.
-
-- Mixed-Container DOM Parsing:
-  Added intelligent inline run segmentation to extract translatable text from complex mixed containers (such as Wikipedia Embassy welcome messages that share container divs with action buttons).
-
-- Context Menu Integration:
-  Right-click anywhere to trigger "Translate Page (Multi-Language)" or "Translate Selection" with a single click.
-
-- Unobtrusive UI:
-  Removed the floating in-page restore banner to keep web page layouts clean and unobscured. Page status and controls remain readily accessible from the toolbar popup and context menu.
-
-- Navigation & Menu Filtering:
-  Automatically filters out navigation bars, edit links, and sidebar boilerplate to prioritize core article content.
+- Improved non-default language detection:
+  - Fixed overly aggressive English stop-word filtering that skipped common Spanish, French, German, Portuguese, Italian, Dutch, Swedish, and Danish sentences.
+  - Added broader non-Latin script detection, diacritic checks, and foreign-word guards.
+  - Prevented document-level `<html lang="...">` attributes from overriding detected scripts.
+  - Refined comment/metadata filters so normal text mentioning dates, counts, handles, or underscores is still translated.
+- More reliable dynamic & batch translation:
+  - Improved `MutationObserver` handling for SPA text updates and nodes added during initial translation.
+  - Prevented empty or failed API responses from being cached or marked as translated, added a retry for HTTP `429`/`5xx`, and added character-budget batch chunking.
+  - Fixed inline formatting duplication when replacing leaf blocks containing tags like `<strong>` or `<em>`, and preserved single hyperlinks in wrapped runs.
+  - Added subdomain matching for always-translate domains and full reset on Re-translate.
+- Unified popup with built-in Settings:
+  - Removed the separate options webpage and moved all settings into a redesigned `Translate` | `Settings` tabbed popup with light/dark theme support and automatic saving.
+  - Added a contextual `Restore` button in the popup after translating a page.
+- Custom indicators and `None` option:
+  - Added selectable indicator styles (`None`, Large Dot, Small Dot, Corner Brackets, Translate Arrows, Left Accent Bar, Soft Highlight Glow) with presets, custom color picker, live preview, and dark-mode extension resilience.
+  - Selecting `None` leaves translated text clean with no visible marker or hover tint while keeping the original-text tooltip.
+- Subtle processing indicators:
+  - Added three optional indicators while translation is in progress, each with its own toggle in Settings: toolbar icon badge, auto-hiding corner pill on the page, and popup status pulse.
+- Reddit & Web Component protection:
+  - Preserved author/username/flair/counter exclusions while removing overbroad `faceplate-tracker` and `[role="dialog"]` blocks that hid real content.

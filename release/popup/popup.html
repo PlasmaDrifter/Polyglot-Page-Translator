@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>Polyglot Page Translator</title>
   <link rel="stylesheet" href="popup.css">
 </head>
@@ -11,67 +12,250 @@
     <!-- Header -->
     <header class="header">
       <div class="brand">
+        <img src="../icons/icon-32.png" alt="" width="20" height="20" class="brand-icon">
         <span class="brand-title">Polyglot Page Translator</span>
       </div>
-      <button id="btn-options" class="icon-btn" title="Settings" aria-label="Settings">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
-      </button>
     </header>
 
-    <!-- Main Controls -->
-    <main class="content">
-      <!-- Target Language Selection -->
-      <div class="field-group">
-        <label for="select-target-lang" class="field-label">Translate Into</label>
-        <select id="select-target-lang" class="select-control"></select>
-      </div>
+    <!-- View Tabs -->
+    <div class="tablist" role="tablist" aria-label="Popup views">
+      <button type="button" role="tab" id="tab-translate" class="tab-btn" aria-selected="true" tabindex="0">Translate</button>
+      <button type="button" role="tab" id="tab-settings" class="tab-btn" aria-selected="false" tabindex="-1">Settings</button>
+    </div>
 
-      <!-- Display Mode Selector -->
-      <div class="field-group">
-        <label class="field-label">Display Mode</label>
-        <div class="segmented-control">
-          <label class="segment-option">
-            <input type="radio" name="displayMode" value="replace" id="mode-replace" checked>
-            <span class="segment-label">Replace</span>
+    <!-- Translate Panel -->
+    <section role="tabpanel" id="panel-translate" aria-labelledby="tab-translate">
+      <div class="panel-body">
+        <div class="field-group">
+          <label for="select-target-lang" class="field-label">Translate into</label>
+          <select id="select-target-lang" class="form-control"></select>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label" id="display-mode-label">Display mode</span>
+          <div class="segmented-control" role="radiogroup" aria-labelledby="display-mode-label">
+            <label class="segment-option">
+              <input type="radio" name="displayMode" value="replace" id="mode-replace" checked>
+              <span class="segment-label">Replace</span>
+            </label>
+            <label class="segment-option">
+              <input type="radio" name="displayMode" value="bilingual" id="mode-bilingual">
+              <span class="segment-label">Bilingual</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button type="button" id="btn-translate" class="btn btn-primary">Translate Page</button>
+          <button type="button" id="btn-restore" class="btn btn-secondary btn-restore" hidden>Restore</button>
+        </div>
+
+        <div class="surface-card stats-panel">
+          <div class="stats-header">
+            <span class="card-title">Detected languages</span>
+            <span id="stats-total" class="stats-badge">0 Blocks</span>
+          </div>
+          <div id="stats-list" class="stats-chips">
+            <span class="stats-empty">Click "Translate Page" to detect and translate all languages on this page.</span>
+          </div>
+        </div>
+
+        <div class="switch-row site-toggle-row">
+          <label class="switch-label" for="chk-auto-domain">
+            <span class="switch-text" id="auto-domain-label">Always translate this site</span>
+            <span class="switch-control">
+              <input type="checkbox" role="switch" id="chk-auto-domain" class="switch-input">
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
           </label>
-          <label class="segment-option">
-            <input type="radio" name="displayMode" value="bilingual" id="mode-bilingual">
-            <span class="segment-label">Bilingual</span>
-          </label>
         </div>
       </div>
+    </section>
 
-      <!-- Action Buttons -->
-      <div class="action-row">
-        <button id="btn-translate" class="btn btn-primary" style="width: 100%;">Translate Page</button>
+    <!-- Settings Panel -->
+    <section role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
+      <div class="panel-body settings-body">
+        <!-- Indicator -->
+        <section class="surface-card" aria-labelledby="heading-indicator">
+          <h2 class="card-title" id="heading-indicator">Indicator</h2>
+
+          <div class="field-group">
+            <label for="indicator-style-select" class="field-label">Style</label>
+            <select id="indicator-style-select" class="form-control">
+              <option value="none">None (Clean text)</option>
+              <option value="dot-large">Large dot (● ... ●)</option>
+              <option value="dot-small">Small dot (• ... •)</option>
+              <option value="brackets">Corner brackets (⌜ ... ⌟)</option>
+              <option value="arrows">Translate arrows (⇄ ... ⇄)</option>
+              <option value="bar">Left accent bar</option>
+              <option value="highlight">Soft highlight glow</option>
+            </select>
+          </div>
+
+          <div id="indicator-color-group" class="field-group">
+            <span class="field-label" id="indicator-color-label">Color</span>
+            <div class="color-row">
+              <div class="swatch-group" role="group" aria-labelledby="indicator-color-label">
+                <button type="button" class="swatch-btn swatch-yellow" data-color="#eab308" aria-label="Yellow" aria-pressed="true"></button>
+                <button type="button" class="swatch-btn swatch-blue" data-color="#3b82f6" aria-label="Blue" aria-pressed="false"></button>
+                <button type="button" class="swatch-btn swatch-green" data-color="#10b981" aria-label="Green" aria-pressed="false"></button>
+                <button type="button" class="swatch-btn swatch-orange" data-color="#f97316" aria-label="Orange" aria-pressed="false"></button>
+              </div>
+              <div class="color-picker-wrap">
+                <input type="color" id="indicator-color-input" class="color-input" value="#eab308" aria-label="Custom indicator color">
+                <span id="indicator-color-hex" class="color-hex">#eab308</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-box" aria-live="off">
+            <span class="preview-caption">Preview</span>
+            <p class="preview-sample">
+              <span id="preview-text-wrapper" class="preview-text">This is an example of translated text.</span>
+            </p>
+          </div>
+        </section>
+
+        <!-- Processing Indicator -->
+        <section class="surface-card" aria-labelledby="heading-progress">
+          <h2 class="card-title" id="heading-progress">Processing indicator</h2>
+
+          <div class="switch-row">
+            <label class="switch-label" for="chk-progress-badge">
+              <span class="switch-text">Toolbar icon badge</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-progress-badge" class="switch-input" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="switch-row">
+            <label class="switch-label" for="chk-progress-pill">
+              <span class="switch-text">Corner pill on page</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-progress-pill" class="switch-input" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="switch-row">
+            <label class="switch-label" for="chk-progress-popup">
+              <span class="switch-text">Popup status pulse</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-progress-popup" class="switch-input" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Automatic Translation -->
+        <section class="surface-card" aria-labelledby="heading-auto">
+          <h2 class="card-title" id="heading-auto">Automatic translation</h2>
+
+          <div class="switch-row">
+            <label class="switch-label" for="chk-auto-all">
+              <span class="switch-text">Auto-translate all pages</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-auto-all" class="switch-input">
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="field-group">
+            <label for="new-domain-input" class="field-label">Always-translate domains</label>
+            <div class="inline-action-row">
+              <input type="text" id="new-domain-input" class="form-control" placeholder="example.com" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
+              <button type="button" id="btn-add-domain" class="btn btn-secondary btn-compact">Add</button>
+            </div>
+          </div>
+
+          <div id="domains-list" class="domains-list">
+            <div class="domains-empty">No domains configured.</div>
+          </div>
+        </section>
+
+        <!-- Translation Engine -->
+        <section class="surface-card" aria-labelledby="heading-engine">
+          <h2 class="card-title" id="heading-engine">Translation engine</h2>
+
+          <div class="field-group">
+            <label for="provider-select" class="field-label">Service</label>
+            <select id="provider-select" class="form-control">
+              <option value="google">Google Translate (Free, no key)</option>
+              <option value="libretranslate">LibreTranslate (Self-hosted / public)</option>
+              <option value="deepl">DeepL API (Requires key)</option>
+            </select>
+          </div>
+
+          <div id="libre-group" class="extra-group" hidden>
+            <div class="field-group">
+              <label for="libre-url" class="field-label">Instance URL</label>
+              <input type="url" id="libre-url" class="form-control" placeholder="https://translate.argosopentech.com" autocorrect="off" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="field-group">
+              <label for="libre-key" class="field-label">API key (optional)</label>
+              <div class="password-wrap">
+                <input type="password" id="libre-key" class="form-control password-input" placeholder="Leave empty for public instances" autocomplete="off" spellcheck="false">
+                <button type="button" class="password-toggle" data-target="libre-key" aria-pressed="false" aria-label="Show API key">
+                  <svg class="icon-eye" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="deepl-group" class="extra-group" hidden>
+            <div class="field-group">
+              <label for="deepl-key" class="field-label">DeepL API key</label>
+              <div class="password-wrap">
+                <input type="password" id="deepl-key" class="form-control password-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx" autocomplete="off" spellcheck="false">
+                <button type="button" class="password-toggle" data-target="deepl-key" aria-pressed="false" aria-label="Show API key">
+                  <svg class="icon-eye" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="deepl-url" class="field-label">API endpoint</label>
+              <select id="deepl-url" class="form-control">
+                <option value="https://api-free.deepl.com">Free API (api-free.deepl.com)</option>
+                <option value="https://api.deepl.com">Pro API (api.deepl.com)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="inline-setting-row">
+            <label for="concurrency-input" class="inline-setting-label">
+              <span>Parallel requests</span>
+              <span class="inline-setting-hint">1 to 12 (recommended: 4–8)</span>
+            </label>
+            <input type="number" id="concurrency-input" class="form-control concurrency-input" min="1" max="12" value="6" inputmode="numeric">
+          </div>
+        </section>
       </div>
-
-      <!-- Multi-Language Statistics Card -->
-      <section id="stats-panel" class="stats-panel">
-        <div class="stats-header">
-          <span class="stats-title">Detected Languages</span>
-          <span id="stats-total" class="stats-badge">0 Blocks</span>
-        </div>
-        <div id="stats-list" class="stats-chips">
-          <span class="stats-empty">Click "Translate Page" to detect and translate all languages on this page.</span>
-        </div>
-      </section>
-
-      <!-- Domain Auto-Translate Toggle -->
-      <div class="toggle-row">
-        <label class="toggle-label" for="chk-auto-domain">
-          <input type="checkbox" id="chk-auto-domain">
-          <span class="toggle-text" id="auto-domain-label">Always translate this site</span>
-        </label>
-      </div>
-    </main>
+    </section>
 
     <!-- Status Bar / Footer -->
     <footer class="footer">
-      <span id="status-indicator" class="status-indicator">Ready</span>
+      <span id="status-indicator" class="status-indicator" role="status" aria-live="polite">Ready</span>
       <span id="engine-badge" class="engine-badge">Google</span>
     </footer>
   </div>
