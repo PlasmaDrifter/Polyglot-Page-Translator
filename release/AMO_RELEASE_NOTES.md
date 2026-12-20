@@ -1,8 +1,8 @@
-# Polyglot Page Translator v0.4.0
+# Polyglot Page Translator v0.4.1
 
-Simple release notes for AMO and GitHub (`v0.4.0`).
+Simple release notes for AMO and GitHub (`v0.4.1`).
 
-## What's New in Version 0.4.0
+## What's New in Version 0.4.1
 
 - Improved non-default language detection:
   - Fixed overly aggressive English stop-word filtering that skipped common Spanish, French, German, Portuguese, Italian, Dutch, Swedish, and Danish sentences.
