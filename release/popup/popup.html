@@ -61,14 +61,25 @@
           </div>
         </div>
 
-        <div class="switch-row site-toggle-row">
-          <label class="switch-label" for="chk-auto-domain">
-            <span class="switch-text" id="auto-domain-label">Always translate this site</span>
-            <span class="switch-control">
-              <input type="checkbox" role="switch" id="chk-auto-domain" class="switch-input">
-              <span class="switch-track" aria-hidden="true"></span>
-            </span>
-          </label>
+        <div class="site-toggles">
+          <div class="switch-row site-toggle-row">
+            <label class="switch-label" for="chk-auto-domain">
+              <span class="switch-text" id="auto-domain-label">Always translate this site</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-auto-domain" class="switch-input">
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+          <div class="switch-row site-toggle-row">
+            <label class="switch-label" for="chk-exclude-domain">
+              <span class="switch-text" id="exclude-domain-label">Never translate this site</span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-exclude-domain" class="switch-input">
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
         </div>
       </div>
     </section>
@@ -166,6 +177,19 @@
             </label>
           </div>
 
+          <div class="switch-row">
+            <label class="switch-label" for="chk-skip-local">
+              <span class="switch-text-stack">
+                <span class="switch-text">Skip local / LAN webapps</span>
+                <span class="inline-setting-hint">localhost, *.local, 127.0.0.1, 192.168.x.x</span>
+              </span>
+              <span class="switch-control">
+                <input type="checkbox" role="switch" id="chk-skip-local" class="switch-input" checked>
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+
           <div class="field-group">
             <label for="new-domain-input" class="field-label">Always-translate domains</label>
             <div class="inline-action-row">
@@ -176,6 +200,18 @@
 
           <div id="domains-list" class="domains-list">
             <div class="domains-empty">No domains configured.</div>
+          </div>
+
+          <div class="field-group field-divider">
+            <label for="new-excluded-domain-input" class="field-label">Never-translate domains</label>
+            <div class="inline-action-row">
+              <input type="text" id="new-excluded-domain-input" class="form-control" placeholder="app.example.com" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
+              <button type="button" id="btn-add-excluded-domain" class="btn btn-secondary btn-compact">Add</button>
+            </div>
+          </div>
+
+          <div id="excluded-domains-list" class="domains-list">
+            <div class="domains-empty">No excluded domains.</div>
           </div>
         </section>
 
@@ -313,6 +349,7 @@
   </div>
 
   <script src="../lib/languages.js"></script>
+  <script src="../lib/text-utils.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

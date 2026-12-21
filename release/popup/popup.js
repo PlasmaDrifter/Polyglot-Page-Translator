@@ -31,6 +31,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const statsList = document.getElementById('stats-list');
   const chkAutoDomain = document.getElementById('chk-auto-domain');
   const autoDomainLabel = document.getElementById('auto-domain-label');
+  const chkExcludeDomain = document.getElementById('chk-exclude-domain');
+  const excludeDomainLabel = document.getElementById('exclude-domain-label');
 
   // Settings view controls
   const indicatorStyleSelect = document.getElementById('indicator-style-select');
@@ -43,9 +45,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const chkProgressPill = document.getElementById('chk-progress-pill');
   const chkProgressPopup = document.getElementById('chk-progress-popup');
   const chkAutoAll = document.getElementById('chk-auto-all');
+  const chkSkipLocal = document.getElementById('chk-skip-local');
   const newDomainInput = document.getElementById('new-domain-input');
   const btnAddDomain = document.getElementById('btn-add-domain');
   const domainsList = document.getElementById('domains-list');
+  const newExcludedDomainInput = document.getElementById('new-excluded-domain-input');
+  const btnAddExcludedDomain = document.getElementById('btn-add-excluded-domain');
+  const excludedDomainsList = document.getElementById('excluded-domains-list');
   const providerSelect = document.getElementById('provider-select');
   const libreGroup = document.getElementById('libre-group');
   const libreUrl = document.getElementById('libre-url');
@@ -259,25 +265,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // 3. Domain list rendering & management
-  function syncCurrentHostToggle() {
+  // 3. Domain list rendering & management (allowlist + blocklist)
+  function syncCurrentHostToggles() {
     if (!currentHost) return;
-    const domains = Array.isArray(activeSettings.autoTranslateDomains)
-      ? activeSettings.autoTranslateDomains
-      : [];
-    chkAutoDomain.checked = domains.some(d => {
-      const clean = String(d || '').trim().toLowerCase().replace(/^\*\./, '');
-      return Boolean(clean) && (currentHost === clean || currentHost.endsWith(`.${clean}`));
-    });
+    chkAutoDomain.checked = matchesDomainList(currentHost, activeSettings.autoTranslateDomains || []);
+    chkExcludeDomain.checked = matchesDomainList(currentHost, activeSettings.excludedDomains || []);
   }
 
-  function renderDomains(domains = []) {
-    domainsList.textContent = '';
+  function renderDomainList(container, domains, emptyMessage, settingKey) {
+    container.textContent = '';
     if (!domains || domains.length === 0) {
       const emptyDiv = document.createElement('div');
       emptyDiv.className = 'domains-empty';
-      emptyDiv.textContent = 'No domains configured.';
-      domainsList.appendChild(emptyDiv);
+      emptyDiv.textContent = emptyMessage;
+      container.appendChild(emptyDiv);
       return;
     }
 
@@ -296,43 +297,64 @@ document.addEventListener('DOMContentLoaded', async () => {
       deleteBtn.setAttribute('aria-label', `Remove ${domain}`);
 
       deleteBtn.addEventListener('click', async () => {
-        const updated = (activeSettings.autoTranslateDomains || []).filter(d => d !== domain);
-        renderDomains(updated);
-        await persistSettings({ autoTranslateDomains: updated });
-        syncCurrentHostToggle();
+        const updated = (activeSettings[settingKey] || []).filter(d => d !== domain);
+        renderDomainList(container, updated, emptyMessage, settingKey);
+        await persistSettings({ [settingKey]: updated });
+        syncCurrentHostToggles();
       });
 
       item.appendChild(nameSpan);
       item.appendChild(deleteBtn);
-      domainsList.appendChild(item);
+      container.appendChild(item);
     }
   }
 
-  async function handleAddDomain() {
-    let val = newDomainInput.value.trim().toLowerCase();
-    if (!val) return;
-    val = val.replace(/^[a-zA-Z]+:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
+  function renderDomains(domains = []) {
+    renderDomainList(domainsList, domains, 'No domains configured.', 'autoTranslateDomains');
+  }
+
+  function renderExcludedDomains(domains = []) {
+    renderDomainList(excludedDomainsList, domains, 'No excluded domains.', 'excludedDomains');
+  }
+
+  async function addDomainToList(inputEl, settingKey, otherKey) {
+    const val = normalizeDomain(inputEl.value);
     if (!val) return;
 
-    const current = Array.isArray(activeSettings.autoTranslateDomains)
-      ? [...activeSettings.autoTranslateDomains]
+    const current = Array.isArray(activeSettings[settingKey])
+      ? [...activeSettings[settingKey]]
       : [];
+    const partial = {};
     if (!current.includes(val)) {
       current.push(val);
-      renderDomains(current);
-      newDomainInput.value = '';
-      await persistSettings({ autoTranslateDomains: current });
-      syncCurrentHostToggle();
-    } else {
-      newDomainInput.value = '';
+      partial[settingKey] = current;
+    }
+    if (otherKey && Array.isArray(activeSettings[otherKey]) && activeSettings[otherKey].includes(val)) {
+      partial[otherKey] = activeSettings[otherKey].filter(d => d !== val);
+    }
+
+    inputEl.value = '';
+    if (Object.keys(partial).length > 0) {
+      await persistSettings(partial);
+      renderDomains(activeSettings.autoTranslateDomains || []);
+      renderExcludedDomains(activeSettings.excludedDomains || []);
+      syncCurrentHostToggles();
     }
   }
 
-  btnAddDomain.addEventListener('click', handleAddDomain);
+  btnAddDomain.addEventListener('click', () => addDomainToList(newDomainInput, 'autoTranslateDomains', 'excludedDomains'));
   newDomainInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
-      handleAddDomain();
+      addDomainToList(newDomainInput, 'autoTranslateDomains', 'excludedDomains');
+    }
+  });
+
+  btnAddExcludedDomain.addEventListener('click', () => addDomainToList(newExcludedDomainInput, 'excludedDomains', 'autoTranslateDomains'));
+  newExcludedDomainInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      addDomainToList(newExcludedDomainInput, 'excludedDomains', 'autoTranslateDomains');
     }
   });
 
@@ -352,6 +374,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   chkAutoAll.addEventListener('change', () => {
     persistSettings({ autoTranslateAllPages: chkAutoAll.checked });
+  });
+
+  chkSkipLocal.addEventListener('change', () => {
+    persistSettings({ skipLocalWebapps: chkSkipLocal.checked });
   });
 
   // 4. Engine settings
@@ -442,21 +468,62 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   chkAutoDomain.addEventListener('change', async () => {
     if (!currentHost) return;
-    let domains = Array.isArray(activeSettings.autoTranslateDomains)
+    let allow = Array.isArray(activeSettings.autoTranslateDomains)
       ? [...activeSettings.autoTranslateDomains]
+      : [];
+    let deny = Array.isArray(activeSettings.excludedDomains)
+      ? [...activeSettings.excludedDomains]
       : [];
 
     if (chkAutoDomain.checked) {
-      if (!domains.includes(currentHost)) domains.push(currentHost);
+      if (!allow.includes(currentHost)) allow.push(currentHost);
+      deny = deny.filter(d => {
+        const clean = normalizeDomain(d);
+        return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
+      });
     } else {
-      domains = domains.filter(d => {
-        const clean = String(d || '').trim().toLowerCase().replace(/^\*\./, '');
+      allow = allow.filter(d => {
+        const clean = normalizeDomain(d);
         return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
       });
     }
 
-    renderDomains(domains);
-    await persistSettings({ autoTranslateDomains: domains });
+    renderDomains(allow);
+    renderExcludedDomains(deny);
+    await persistSettings({ autoTranslateDomains: allow, excludedDomains: deny });
+    syncCurrentHostToggles();
+  });
+
+  chkExcludeDomain.addEventListener('change', async () => {
+    if (!currentHost) return;
+    let allow = Array.isArray(activeSettings.autoTranslateDomains)
+      ? [...activeSettings.autoTranslateDomains]
+      : [];
+    let deny = Array.isArray(activeSettings.excludedDomains)
+      ? [...activeSettings.excludedDomains]
+      : [];
+
+    if (chkExcludeDomain.checked) {
+      if (!deny.includes(currentHost)) deny.push(currentHost);
+      allow = allow.filter(d => {
+        const clean = normalizeDomain(d);
+        return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
+      });
+    } else {
+      deny = deny.filter(d => {
+        const clean = normalizeDomain(d);
+        return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
+      });
+    }
+
+    renderDomains(allow);
+    renderExcludedDomains(deny);
+    await persistSettings({ autoTranslateDomains: allow, excludedDomains: deny });
+    syncCurrentHostToggles();
+
+    if (chkExcludeDomain.checked && currentTab && currentTab.id) {
+      chrome.tabs.sendMessage(currentTab.id, { action: 'RESTORE_PAGE' }).catch(() => {});
+    }
   });
 
   function renderStats(stats) {
@@ -737,20 +804,24 @@ document.addEventListener('DOMContentLoaded', async () => {
           currentHost = parsedUrl.hostname.toLowerCase();
           currentPageUrl = parsedUrl.toString();
           autoDomainLabel.textContent = `Always translate ${currentHost}`;
-          syncCurrentHostToggle();
+          excludeDomainLabel.textContent = `Never translate ${currentHost}`;
+          syncCurrentHostToggles();
           syncReportSiteField();
         } else {
           chkAutoDomain.disabled = true;
+          chkExcludeDomain.disabled = true;
           reportIncludeUrl.disabled = true;
         }
       } catch (e) {
         currentHost = '';
         currentPageUrl = '';
         chkAutoDomain.disabled = true;
+        chkExcludeDomain.disabled = true;
         reportIncludeUrl.disabled = true;
       }
     } else {
       chkAutoDomain.disabled = true;
+      chkExcludeDomain.disabled = true;
       reportIncludeUrl.disabled = true;
     }
 
@@ -774,7 +845,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     chkProgressPopup.checked = showPopupProgressPulse;
 
     chkAutoAll.checked = Boolean(activeSettings.autoTranslateAllPages);
+    chkSkipLocal.checked = activeSettings.skipLocalWebapps !== false;
     renderDomains(activeSettings.autoTranslateDomains || []);
+    renderExcludedDomains(activeSettings.excludedDomains || []);
 
     providerSelect.value = activeSettings.provider || 'google';
     libreUrl.value = activeSettings.libreTranslateUrl || 'https://translate.argosopentech.com';

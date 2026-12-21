@@ -37,7 +37,9 @@ const DEFAULT_SETTINGS = {
   showPageProgressPill: true,
   showPopupProgressPulse: true,
   autoTranslateAllPages: false,
-  autoTranslateDomains: []
+  skipLocalWebapps: true,
+  autoTranslateDomains: [],
+  excludedDomains: []
 };
 
 // Delayed toolbar badge timers & active set: prevents flicker on fast cached runs

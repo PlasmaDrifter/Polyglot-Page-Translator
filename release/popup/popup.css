@@ -372,8 +372,26 @@ body {
   align-items: center;
 }
 
+.site-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+
 .site-toggle-row {
-  padding: 2px 2px 0;
+  padding: 0 2px;
+}
+
+.switch-text-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.field-divider {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .switch-label {

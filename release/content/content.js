@@ -20,6 +20,7 @@
   let translationIndicatorStyle = 'dot-large'; // 'none' | 'dot-large' | 'dot-small' | 'brackets' | 'arrows' | 'bar' | 'highlight'
   let translationIndicatorColor = '#eab308';
   let elementIdCounter = 0;
+  let translateRunId = 0;
   let activeProgressDone = 0;
   let activeProgressTotal = 0;
   let isSendingDynamicBatch = false;
@@ -191,10 +192,18 @@
     'FORM', 'FIELDSET', 'FIGURE'
   ]);
 
+  // Semantic prose containers where inline phrasing tags (<strong>, <em>) form one sentence
+  const PROSE_TAGS = new Set([
+    'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'LI', 'BLOCKQUOTE', 'DD', 'DT', 'FIGCAPTION', 'SUMMARY'
+  ]);
+
   const CHILD_BLOCK_SELECTOR = 'p, div, h1, h2, h3, h4, h5, h6, li, blockquote, table, section, article, ul, ol, header, footer, aside, nav, form, fieldset, figure';
 
   const BOILERPLATE_SELECTOR = [
     'nav',
+    'svg',
+    'math',
     '[role="navigation"]',
     '[role="toolbar"]',
     '[role="menu"]',
@@ -232,7 +241,7 @@
     '[slot*="author" i]',
     '[slot*="avatar" i]',
     '[slot*="credit" i]',
-    '[slot*="header" i]',
+    '[slot*="header" i]:not([slot*="post-content" i])',
     '[slot*="action" i]',
     '[slot*="flair" i]',
     '[slot*="byline" i]',
@@ -246,9 +255,9 @@
     '[data-testid*="timestamp"]',
     '[data-click-id="user"]',
     '[data-click-id="subreddit"]',
-    'a[href*="/user/"]',
-    'a[href*="/u/"]',
-    'a[href*="/r/"]',
+    'a[href*="/user/"]:not([href*="/comments/"]):not([slot="title"]):not([slot="text-body"])',
+    'a[href*="/u/"]:not([href*="/comments/"]):not([slot="title"]):not([slot="text-body"])',
+    'a[href*="/r/"]:not([href*="/comments/"]):not([slot="title"]):not([slot="text-body"])',
     '.author',
     '.tagline',
     '.subreddit',
@@ -293,7 +302,6 @@
     'shreddit-action-row',
     'shreddit-interaction-bar',
     'faceplate-number',
-    'faceplate-batch',
     'faceplate-dropdown-menu',
     'faceplate-tooltip',
     'faceplate-form',
@@ -367,6 +375,11 @@
 
     // Skip reaction summary username lists (e.g. "Reactions: user1, user2 and user3")
     if (/^[\s\u2022\u00b7]*(?:reactions?\s*:|reacted\s+by\s*:?)\s*@?[\p{L}\p{N}._-]+(?:\s*,\s*@?[\p{L}\p{N}._-]+)*(?:\s+(?:and|&)\s+(?:@?[\p{L}\p{N}._-]+|\d+\s+others?))?[\s\u2022\u00b7]*$/iu.test(trimmed)) {
+      return false;
+    }
+
+    // Skip numeric stat/delta/unit tokens (e.g. "0 - 24h", "+16 - 24h", "391 dl (5.7/d)")
+    if (/\d/.test(trimmed) && /^[\s+\-\u2013\u2014().,:/\d%]+(?:[a-z]{1,2}[\s+\-\u2013\u2014().,:/\d%]+)*[a-z]{1,2}?[\s+\-\u2013\u2014().,:/\d%]*$/i.test(trimmed)) {
       return false;
     }
 
@@ -461,6 +474,7 @@
       )) continue;
 
       const isHeading = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].includes(el.tagName) || el.getAttribute('slot') === 'title';
+      const isProse = PROSE_TAGS.has(el.tagName.toUpperCase()) || el.getAttribute('slot') === 'title';
 
       // Check child element composition
       const childElements = Array.from(el.children);
@@ -472,11 +486,14 @@
           isBoilerplateContainer(child) ||
           (child.classList && (child.classList.contains('badge') || child.classList.contains('flair')));
       });
-      const hasComplexChildren = hasInteractiveOrExcludedChildren || childElements.some(child => !INLINE_TAGS.has(child.tagName.toUpperCase()));
+      // Non-prose containers with child elements (e.g. dashboard KPI cards, flex/grid rows)
+      // must keep their child elements separate instead of flattening them into textContent.
+      const hasStructuredChildren = childElements.length > 0 && !isProse;
+      const hasComplexChildren = hasStructuredChildren || hasInteractiveOrExcludedChildren || childElements.some(child => !INLINE_TAGS.has(child.tagName.toUpperCase()));
       const hasChildBlocks = childElements.length > 0 && (hasComplexChildren || Boolean(el.querySelector(CHILD_BLOCK_SELECTOR)));
 
       if (!hasChildBlocks) {
-        // Pure leaf block: Use textContent to avoid synchronous layout reflow
+        // Pure leaf block (or prose block with only phrasing tags): Use textContent to avoid layout reflow
         const text = el.textContent || '';
         if (isMeaningfulRun(text, isHeading)) {
           // Fast check: skip only when text is confidently in target language
@@ -488,71 +505,79 @@
 
           units.push({
             element: el,
-            isWrapped: false
+            isWrapped: false,
+            runNodes: null
           });
         }
       } else {
-        // Container with nested child elements
-        // Group consecutive inline child nodes between structural elements
+        // Container with nested child elements:
+        // Collect bare text/inline runs WITHOUT mutating the DOM yet (wrapping happens only
+        // in applyTranslations after a non-target language translation is confirmed).
         const childNodes = Array.from(el.childNodes);
         let currentRun = [];
 
         function flushRun() {
           if (currentRun.length === 0) return;
-          const runText = currentRun.map(n => n.textContent || '').join('');
-          if (isMeaningfulRun(runText, isHeading)) {
-            // Fast check: skip wrapping when run is confidently in target language
-            const langHint = getElementLangHint(el, runText);
-            if (!hasNonLatinLetter(runText) && isLikelyTargetLanguage(runText, targetLang, langHint)) {
-              currentRun = [];
-              return;
-            }
-
-            // Wrap this inline run into a span only when it requires translation inspection
-            const span = document.createElement('span');
-            span.className = 'polyglot-text-unit';
-            span.setAttribute('data-polyglot-wrapped', 'true');
-
-            // Insert wrapper before the first node of the run
-            const first = currentRun[0];
-            if (!first.parentNode) {
-              currentRun = [];
-              return;
-            }
-            const prevApplying = isApplyingMutations;
-            isApplyingMutations = true;
-            try {
-              first.parentNode.insertBefore(span, first);
-              for (const n of currentRun) {
-                span.appendChild(n);
-              }
-            } finally {
-              isApplyingMutations = prevApplying;
-            }
-
-            units.push({
-              element: span,
-              isWrapped: true
-            });
-          }
+          const runNodes = currentRun.slice();
           currentRun = [];
+
+          const runText = runNodes.map(n => n.textContent || '').join('');
+          if (!isMeaningfulRun(runText, isHeading)) return;
+
+          const langHint = getElementLangHint(el, runText);
+          if (!hasNonLatinLetter(runText) && isLikelyTargetLanguage(runText, targetLang, langHint)) {
+            return;
+          }
+
+          units.push({
+            element: null,
+            parentElement: el,
+            isWrapped: true,
+            runNodes
+          });
         }
 
         for (const child of childNodes) {
-          if (child.nodeType === Node.ELEMENT_NODE && (
-            IGNORED_TAGS.has(child.tagName.toUpperCase()) ||
-            isElementExcluded(child) ||
-            isBoilerplateContainer(child)
-          )) {
-            flushRun();
-            continue;
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            const childTag = child.tagName.toUpperCase();
+            if (IGNORED_TAGS.has(childTag) || isElementExcluded(child) || isBoilerplateContainer(child)) {
+              flushRun();
+              continue;
+            }
+            if (isStructuralElement(child)) {
+              flushRun();
+              continue;
+            }
+            // Inside non-prose containers, treat inline child elements (<span>, <a>, etc.)
+            // as separate units so sibling badges/chips/links preserve their layout and classes.
+            if (!isProse && INLINE_TAGS.has(childTag)) {
+              flushRun();
+              if (
+                child.children.length === 0 &&
+                !child.hasAttribute('data-polyglot-id') &&
+                !child.hasAttribute('data-polyglot-skipped') &&
+                !isPolyglotNode(child)
+              ) {
+                const childText = child.textContent || '';
+                const childIsHeading = child.getAttribute('slot') === 'title';
+                if (isMeaningfulRun(childText, childIsHeading)) {
+                  const childHint = getElementLangHint(child, childText);
+                  if (!hasNonLatinLetter(childText) && isLikelyTargetLanguage(childText, targetLang, childHint)) {
+                    child.setAttribute('data-polyglot-skipped', 'true');
+                  } else {
+                    units.push({
+                      element: child,
+                      isWrapped: false,
+                      runNodes: null
+                    });
+                  }
+                }
+              }
+              continue;
+            }
           }
 
-          if (isStructuralElement(child)) {
-            flushRun();
-          } else {
-            currentRun.push(child);
-          }
+          currentRun.push(child);
         }
         flushRun();
       }
@@ -569,6 +594,7 @@
     isTranslating = true;
     currentTargetLang = targetLang;
     currentDisplayMode = displayMode;
+    applyIndicatorStyle(translationIndicatorColor);
 
     // Start observing early so content arriving during initial translation is queued
     startMutationObserver();
@@ -587,25 +613,35 @@
       return;
     }
 
-    // Prepare batch items
+    // Prepare batch items without mutating DOM wrappers for runs
     const batchItems = [];
     for (const unit of candidateUnits) {
       const el = unit.element;
-      const originalText = normalizeText(el.textContent || '');
-      const scriptHint = getElementLangHint(el, originalText);
+      const sourceEl = el || unit.parentElement;
+      const originalText = unit.runNodes
+        ? normalizeText(unit.runNodes.map(n => n.textContent || '').join(''))
+        : normalizeText(el.textContent || '');
+      if (!originalText) continue;
+      const scriptHint = getElementLangHint(sourceEl, originalText);
 
       // Final fast check before network: skip sending only if confidently in target language
       if (!hasNonLatinLetter(originalText) && isLikelyTargetLanguage(originalText, targetLang, scriptHint)) {
-        el.setAttribute('data-polyglot-skipped', 'true');
+        if (el) el.setAttribute('data-polyglot-skipped', 'true');
         continue;
       }
 
       const id = ++elementIdCounter;
-      el.setAttribute('data-polyglot-id', String(id));
-      const originalChildNodes = Array.from(el.childNodes).map(n => n.cloneNode(true));
+      const originalChildNodes = unit.runNodes
+        ? unit.runNodes.map(n => n.cloneNode(true))
+        : Array.from(el.childNodes).map(n => n.cloneNode(true));
+      if (el) {
+        el.setAttribute('data-polyglot-id', String(id));
+      }
 
       trackedUnits.set(id, {
         element: el,
+        parentElement: unit.parentElement || null,
+        runNodes: unit.runNodes || null,
         isWrapped: unit.isWrapped,
         originalChildNodes,
         originalText,
@@ -635,6 +671,7 @@
     }
 
     // Process in batches of 25 items
+    const runId = translateRunId;
     const CHUNK_SIZE = 25;
     activeProgressDone = 0;
     activeProgressTotal = Math.ceil(batchItems.length / CHUNK_SIZE);
@@ -643,6 +680,7 @@
 
     try {
       for (let i = 0; i < batchItems.length; i += CHUNK_SIZE) {
+        if (runId !== translateRunId) break;
         const chunk = batchItems.slice(i, i + CHUNK_SIZE);
         try {
           const response = await chrome.runtime.sendMessage({
@@ -651,11 +689,13 @@
             targetLang
           });
 
+          if (runId !== translateRunId) break;
           if (response && response.success && response.results) {
             applyTranslations(response.results, displayMode, targetLang);
           }
         } catch (err) {
           console.error('Error during chunk translation:', err);
+          if (runId !== translateRunId) break;
           for (const item of chunk) {
             const tracked = trackedUnits.get(item.id);
             if (tracked && tracked.element) {
@@ -673,21 +713,48 @@
         await new Promise(r => setTimeout(r, 16));
       }
     } finally {
-      isTranslating = false;
-      isPageTranslated = true;
-      activeProgressDone = 0;
-      activeProgressTotal = 0;
-      hideProgressPill();
-      syncTabState();
+      if (runId === translateRunId) {
+        isTranslating = false;
+        isPageTranslated = true;
+        activeProgressDone = 0;
+        activeProgressTotal = 0;
+        hideProgressPill();
+        syncTabState();
 
-      // Drain any DOM additions queued while initial translation was in flight
-      if (pendingAddedRoots.size > 0) {
-        clearTimeout(mutationTimeout);
-        mutationTimeout = setTimeout(() => {
-          if (isPageTranslated && !isTranslating) translateNewNodes();
-        }, 100);
+        // Drain any DOM additions queued while initial translation was in flight
+        if (pendingAddedRoots.size > 0) {
+          clearTimeout(mutationTimeout);
+          mutationTimeout = setTimeout(() => {
+            if (isPageTranslated && !isTranslating) translateNewNodes();
+          }, 100);
+        }
       }
     }
+  }
+
+  function materializeWrappedRun(id, tracked) {
+    const { runNodes, originalText } = tracked;
+    if (!runNodes || runNodes.length === 0) return null;
+    const first = runNodes[0];
+    if (!first || !first.isConnected || !first.parentNode) return null;
+    const parent = first.parentNode;
+    if (runNodes.some(n => !n.isConnected || n.parentNode !== parent)) return null;
+
+    // Abort wrapping if SPA/framework already replaced the text while request was in flight
+    const currentText = normalizeText(runNodes.map(n => n.textContent || '').join(''));
+    if (currentText !== originalText) return null;
+
+    const span = document.createElement('span');
+    span.className = 'polyglot-text-unit';
+    span.setAttribute('data-polyglot-wrapped', 'true');
+    span.setAttribute('data-polyglot-id', String(id));
+    parent.insertBefore(span, first);
+    for (const n of runNodes) {
+      span.appendChild(n);
+    }
+    tracked.element = span;
+    tracked.runNodes = null;
+    return span;
   }
 
   /**
@@ -699,28 +766,47 @@
     try {
       for (const res of results) {
         const tracked = trackedUnits.get(res.id);
-        if (!tracked || !tracked.element || !tracked.element.isConnected) continue;
+        if (!tracked) continue;
+        if (!tracked.runNodes && (!tracked.element || !tracked.element.isConnected)) continue;
 
-        const { element, originalText } = tracked;
+        const { originalText } = tracked;
         const detectedLang = res.detectedLang || 'unknown';
 
-        // Never decorate or lock failed/empty translation responses so they can be retried
+        // Never decorate, wrap, or lock failed/empty translation responses so they can be retried
         if (res.error || !res.translatedText || !res.translatedText.trim()) {
-          element.removeAttribute('data-polyglot-id');
+          if (tracked.element) tracked.element.removeAttribute('data-polyglot-id');
           trackedUnits.delete(res.id);
           continue;
         }
 
-        // If the snippet was already in target language and unchanged, mark and skip DOM mutation
+        // If already in target language and unchanged, leave DOM completely untouched (never wrap runs)
         if (res.isAlreadyTargetLang) {
-          element.setAttribute('data-polyglot-skipped', 'true');
+          if (tracked.element) {
+            tracked.element.setAttribute('data-polyglot-skipped', 'true');
+          } else {
+            trackedUnits.delete(res.id);
+          }
           continue;
         }
 
-        // Skip decorating unchanged text when source language could not be identified
+        // Skip decorating or wrapping unchanged text when source language could not be identified
         if (detectedLang === 'unknown' && originalText.trim().toLowerCase() === res.translatedText.trim().toLowerCase()) {
-          element.setAttribute('data-polyglot-skipped', 'true');
+          if (tracked.element) {
+            tracked.element.setAttribute('data-polyglot-skipped', 'true');
+          } else {
+            trackedUnits.delete(res.id);
+          }
           continue;
+        }
+
+        // Wrap deferred bare inline runs only now that translation is confirmed
+        let element = tracked.element;
+        if (!element && tracked.runNodes) {
+          element = materializeWrappedRun(res.id, tracked);
+          if (!element) {
+            trackedUnits.delete(res.id);
+            continue;
+          }
         }
 
         // Increment stats for this detected language
@@ -780,8 +866,7 @@
               element.textContent = res.translatedText;
             }
           } else {
-            // Leaf blocks only contain pure non-interactive inline tags, so replacing textContent
-            // avoids leaving duplicated untranslated <strong>/<em>/<span> fragments behind.
+            // Only leaf elements and prose tags (P/H1-H6/LI/etc.) reach here with isWrapped === false
             element.textContent = res.translatedText;
           }
         }
@@ -795,6 +880,7 @@
    * Restores the page to its original pristine state
    */
   function restorePage() {
+    translateRunId++;
     stopMutationObserver();
 
     // 1. Restore modified units
@@ -849,7 +935,7 @@
       }
       el.remove();
     });
-    document.querySelectorAll('[data-polyglot-id]').forEach(el => {
+    document.querySelectorAll('[data-polyglot-id], [data-polyglot-skipped]').forEach(el => {
       el.removeAttribute('data-polyglot-id');
       el.removeAttribute('data-polyglot-skipped');
     });
@@ -896,7 +982,7 @@
       for (const m of mutations) {
         if (m.type === 'characterData') {
           const parent = m.target && m.target.parentElement;
-          if (!parent || isPolyglotNode(parent) || parent.closest?.('#polyglot-selection-card, #polyglot-progress-pill, .polyglot-translation-block, .polyglot-translation-inline')) {
+          if (!parent || isPolyglotNode(parent) || isElementExcluded(parent) || parent.closest?.('#polyglot-selection-card, #polyglot-progress-pill, .polyglot-translation-block, .polyglot-translation-inline')) {
             continue;
           }
           if (parent.hasAttribute('data-polyglot-skipped')) {
@@ -910,12 +996,12 @@
         } else if (m.addedNodes && m.addedNodes.length > 0) {
           for (const node of m.addedNodes) {
             if (node.nodeType === Node.ELEMENT_NODE) {
-              if (isPolyglotNode(node)) continue;
+              if (isPolyglotNode(node) || isElementExcluded(node)) continue;
               pendingAddedRoots.add(node);
               hasMeaningfulAdditions = true;
             } else if (node.nodeType === Node.TEXT_NODE && node.textContent && node.textContent.trim().length >= 2) {
               const parent = node.parentElement;
-              if (!parent || isPolyglotNode(parent) || parent.closest?.('#polyglot-selection-card, #polyglot-progress-pill, .polyglot-translation-block, .polyglot-translation-inline')) {
+              if (!parent || isPolyglotNode(parent) || isElementExcluded(parent) || parent.closest?.('#polyglot-selection-card, #polyglot-progress-pill, .polyglot-translation-block, .polyglot-translation-inline')) {
                 continue;
               }
               if (parent.hasAttribute('data-polyglot-skipped')) {
@@ -973,6 +1059,7 @@
   async function translateNewNodes() {
     if (isTranslatingNewNodes || pendingAddedRoots.size === 0) return;
     isTranslatingNewNodes = true;
+    const runId = translateRunId;
 
     try {
       const roots = deduplicateRoots(Array.from(pendingAddedRoots));
@@ -991,21 +1078,31 @@
       const batchItems = [];
       for (const unit of newUnits) {
         const el = unit.element;
-        const originalText = normalizeText(el.textContent || '');
-        const scriptHint = getElementLangHint(el, originalText);
+        const sourceEl = el || unit.parentElement;
+        const originalText = unit.runNodes
+          ? normalizeText(unit.runNodes.map(n => n.textContent || '').join(''))
+          : normalizeText(el.textContent || '');
+        if (!originalText) continue;
+        const scriptHint = getElementLangHint(sourceEl, originalText);
 
         // Fast check before network: skip only if confidently in target language
         if (!hasNonLatinLetter(originalText) && isLikelyTargetLanguage(originalText, currentTargetLang, scriptHint)) {
-          el.setAttribute('data-polyglot-skipped', 'true');
+          if (el) el.setAttribute('data-polyglot-skipped', 'true');
           continue;
         }
 
         const id = ++elementIdCounter;
-        el.setAttribute('data-polyglot-id', String(id));
-        const originalChildNodes = Array.from(el.childNodes).map(n => n.cloneNode(true));
+        const originalChildNodes = unit.runNodes
+          ? unit.runNodes.map(n => n.cloneNode(true))
+          : Array.from(el.childNodes).map(n => n.cloneNode(true));
+        if (el) {
+          el.setAttribute('data-polyglot-id', String(id));
+        }
 
         trackedUnits.set(id, {
           element: el,
+          parentElement: unit.parentElement || null,
+          runNodes: unit.runNodes || null,
           isWrapped: unit.isWrapped,
           originalChildNodes,
           originalText,
@@ -1027,6 +1124,7 @@
       scheduleProgressPill();
 
       for (let i = 0; i < batchItems.length; i += CHUNK_SIZE) {
+        if (runId !== translateRunId) break;
         const chunk = batchItems.slice(i, i + CHUNK_SIZE);
         try {
           const response = await chrome.runtime.sendMessage({
@@ -1035,11 +1133,13 @@
             targetLang: currentTargetLang
           });
 
+          if (runId !== translateRunId) break;
           if (response && response.success && response.results) {
             applyTranslations(response.results, currentDisplayMode, currentTargetLang);
           }
         } catch (err) {
           console.error('Error translating dynamic nodes:', err);
+          if (runId !== translateRunId) break;
           for (const item of chunk) {
             const tracked = trackedUnits.get(item.id);
             if (tracked && tracked.element) {
@@ -1055,21 +1155,23 @@
       }
     } finally {
       const hadDynamicBatch = isSendingDynamicBatch;
-      isSendingDynamicBatch = false;
       isTranslatingNewNodes = false;
-      if (hadDynamicBatch) {
-        activeProgressDone = 0;
-        activeProgressTotal = 0;
-        hideProgressPill();
-        syncTabState();
-      }
-      if (isPageTranslated && !isTranslating && pendingAddedRoots.size > 0) {
-        clearTimeout(mutationTimeout);
-        mutationTimeout = setTimeout(() => {
-          if (isPageTranslated && !isTranslating && !isTranslatingNewNodes) {
-            translateNewNodes();
-          }
-        }, 200);
+      if (runId === translateRunId) {
+        isSendingDynamicBatch = false;
+        if (hadDynamicBatch) {
+          activeProgressDone = 0;
+          activeProgressTotal = 0;
+          hideProgressPill();
+          syncTabState();
+        }
+        if (isPageTranslated && !isTranslating && pendingAddedRoots.size > 0) {
+          clearTimeout(mutationTimeout);
+          mutationTimeout = setTimeout(() => {
+            if (isPageTranslated && !isTranslating && !isTranslatingNewNodes) {
+              translateNewNodes();
+            }
+          }, 200);
+        }
       }
     }
   }
@@ -1224,7 +1326,14 @@
   // Check settings and auto-translate on initial page load
   chrome.runtime.sendMessage({ action: 'GET_SETTINGS' }).then((response) => {
     if (response && response.settings) {
-      const { autoTranslateAllPages, autoTranslateDomains, targetLang, displayMode } = response.settings;
+      const {
+        autoTranslateAllPages,
+        autoTranslateDomains,
+        excludedDomains,
+        skipLocalWebapps,
+        targetLang,
+        displayMode
+      } = response.settings;
       if (typeof response.settings.showTranslationIndicator === 'boolean') {
         showTranslationIndicator = response.settings.showTranslationIndicator;
       }
@@ -1237,15 +1346,17 @@
       if (response.settings.translationIndicatorColor) {
         translationIndicatorColor = response.settings.translationIndicatorColor;
       }
-      applyIndicatorStyle(translationIndicatorColor);
 
       const currentHost = window.location.hostname.toLowerCase();
-      const shouldAutoTranslate = Boolean(
-        autoTranslateAllPages ||
-        (Array.isArray(autoTranslateDomains) && autoTranslateDomains.some(domain => {
-          const clean = String(domain || '').trim().toLowerCase().replace(/^\*\./, '');
-          return Boolean(clean) && (currentHost === clean || currentHost.endsWith(`.${clean}`));
-        }))
+      const isHttpPage = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+      const isExplicitlyExcluded = matchesDomainList(currentHost, excludedDomains);
+      const isSkippedLocal = (skipLocalWebapps !== false) && (!isHttpPage || isLocalOrPrivateHost(currentHost));
+      const isAllowlisted = matchesDomainList(currentHost, autoTranslateDomains);
+
+      // Never auto-translate excluded sites or local/LAN webapps (unless explicitly allowlisted)
+      const shouldAutoTranslate = !isExplicitlyExcluded && (
+        isAllowlisted ||
+        (Boolean(autoTranslateAllPages) && !isSkippedLocal)
       );
 
       if (shouldAutoTranslate) {
@@ -1293,7 +1404,9 @@
 
       if (updated.translationIndicatorColor) {
         translationIndicatorColor = updated.translationIndicatorColor;
-        applyIndicatorStyle(translationIndicatorColor);
+        if (isPageTranslated || isTranslating) {
+          applyIndicatorStyle(translationIndicatorColor);
+        }
       }
     }
   });

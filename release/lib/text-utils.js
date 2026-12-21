@@ -274,6 +274,67 @@ function isLikelyTargetLanguage(text, targetLang = 'en', scriptHint = null) {
 }
 
 /**
+ * Normalizes a domain pattern for comparison (lowercase, strips protocol/path/wildcard).
+ */
+function normalizeDomain(domain) {
+  return String(domain || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/^\*\./, '');
+}
+
+/**
+ * Checks whether a hostname matches any domain entry (exact or subdomain match).
+ */
+function matchesDomainList(hostname, domains) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || !Array.isArray(domains) || domains.length === 0) return false;
+  return domains.some(domain => {
+    const clean = normalizeDomain(domain);
+    return Boolean(clean) && (host === clean || host.endsWith(`.${clean}`));
+  });
+}
+
+/**
+ * Detects localhost, .local, loopback, and private LAN/self-hosted webapp hosts.
+ */
+function isLocalOrPrivateHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.startsWith('fe80:') ||
+    host.startsWith('fc') ||
+    host.startsWith('fd')
+  ) {
+    return true;
+  }
+
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    const c = Number(ipv4[3]);
+    const d = Number(ipv4[4]);
+    if (a <= 255 && b <= 255 && c <= 255 && d <= 255) {
+      if (a === 127 || a === 10 || a === 0) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 169 && b === 254) return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Normalizes text for translation queries and cache keys
  */
 function normalizeText(text) {
@@ -286,14 +347,17 @@ function normalizeText(text) {
 function isElementExcluded(el) {
   if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
 
-  if (IGNORED_TAGS.has(el.tagName)) return true;
-  if (el.getAttribute('translate') === 'no') return true;
+  const tagUpper = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (IGNORED_TAGS.has(tagUpper)) return true;
+  if (el.namespaceURI === 'http://www.w3.org/2000/svg' || el.namespaceURI === 'http://www.w3.org/1998/Math/MathML') return true;
+  if (el.getAttribute && el.getAttribute('translate') === 'no') return true;
   if (el.classList && el.classList.contains('notranslate')) return true;
-  if (el.getAttribute('data-polyglot-ignore') !== null) return true;
+  if (el.getAttribute && el.getAttribute('data-polyglot-ignore') !== null) return true;
   if (el.isContentEditable) return true;
 
-  // Check closest excluded ancestor
-  const excludedAncestor = el.closest('pre, code, kbd, samp, script, style, textarea, input, select, button, time, a[href*="/user/"], a[href*="/u/"], a[href*="/r/"], [slot*="meta" i], [slot*="author" i], [slot*="avatar" i], [slot*="header" i], [slot*="credit" i], [slot*="action" i], [slot*="flair" i], [data-testid*="author"], [data-testid*="timestamp"], [data-testid*="reaction" i], [data-reaction], [data-reactions], .author, .reactionsBar, .reactionsBar-link, .reactionSummary, .reactions, .reaction-bar, .reaction-list, .reaction-summary, .reaction-tooltip, .reaction-users, [class*="reactionsBar" i], [class*="reaction-bar" i], [class*="reactions-bar" i], [class*="reaction-list" i], [class*="reactions-list" i], [class*="reactionList" i], [class*="reaction-summary" i], [class*="reactionSummary" i], [class*="reaction-tooltip" i], [class*="reactionTooltip" i], [class*="reaction-users" i], [class*="reactionUsers" i], faceplate-hovercard, shreddit-comment-author-meta, shreddit-post-author-meta, a[rel="author"], [itemprop="author"], .username, .user-name, .byline, [translate="no"], .notranslate, [data-polyglot-ignore], [role="button"], [role="toolbar"], [role="menu"], [role="menubar"], [role="menuitem"], [role="tablist"], [role="tab"], [role="tooltip"]');
+  // Check closest excluded ancestor (include svg/math because inline SVG nodes use lowercase tagName;
+  // allow Reddit post/body permalinks under /r/.../comments/ and /user/.../comments/ while keeping profile/subreddit links excluded)
+  const excludedAncestor = el.closest && el.closest('svg, math, pre, code, kbd, samp, script, style, textarea, input, select, button, time, a[href*="/user/"]:not([href*="/comments/"]):not([slot="title"]):not([slot="text-body"]), a[href*="/u/"]:not([href*="/comments/"]):not([slot="title"]):not([slot="text-body"]), a[href*="/r/"]:not([href*="/comments/"]):not([slot="title"]):not([slot="text-body"]), [slot*="meta" i], [slot*="author" i], [slot*="avatar" i], [slot*="header" i]:not([slot*="post-content" i]), [slot*="credit" i], [slot*="action" i], [slot*="flair" i], [data-testid*="author"], [data-testid*="timestamp"], [data-testid*="reaction" i], [data-reaction], [data-reactions], .author, .reactionsBar, .reactionsBar-link, .reactionSummary, .reactions, .reaction-bar, .reaction-list, .reaction-summary, .reaction-tooltip, .reaction-users, [class*="reactionsBar" i], [class*="reaction-bar" i], [class*="reactions-bar" i], [class*="reaction-list" i], [class*="reactions-list" i], [class*="reactionList" i], [class*="reaction-summary" i], [class*="reactionSummary" i], [class*="reaction-tooltip" i], [class*="reactionTooltip" i], [class*="reaction-users" i], [class*="reactionUsers" i], faceplate-hovercard, shreddit-comment-author-meta, shreddit-post-author-meta, a[rel="author"], [itemprop="author"], .username, .user-name, .byline, [translate="no"], .notranslate, [data-polyglot-ignore], [role="button"], [role="toolbar"], [role="menu"], [role="menubar"], [role="menuitem"], [role="tablist"], [role="tab"], [role="tooltip"]');
   return Boolean(excludedAncestor);
 }
 
@@ -306,6 +370,9 @@ if (typeof module !== 'undefined' && module.exports) {
     isTranslatableText,
     detectScriptHint,
     isLikelyTargetLanguage,
+    normalizeDomain,
+    matchesDomainList,
+    isLocalOrPrivateHost,
     normalizeText,
     isElementExcluded
   };
