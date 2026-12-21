@@ -355,16 +355,31 @@
     if (/^[\d\s\p{P}\p{S}\p{M}\p{Cf}]+$/u.test(trimmed)) return false;
     if (/^:[a-z0-9_+-]+:\s*$/i.test(trimmed)) return false;
 
-    // Reject JavaScript code, module loaders (e.g. SML.load), functions, and JSON/script blocks
-    if (/^\s*(?:\(?\s*\(\)\s*=>|function\s*\(|(?:const|let|var)\s+\w+\s*=|class\s+\w+\s*[{])|;\s*\}\)?\s*;?\s*$/.test(trimmed)) {
+    // Reject HTML/XML comments and markup tags (e.g. "<!-- ... -->", "<div class=...>")
+    if (/<!--|-->/.test(trimmed) || /^<\/?[a-z][\w:-]*(?:\s+[^<>]*)?\/?>$/i.test(trimmed)) {
       return false;
     }
-    if (/\b(SML\.load|webpackChunk|window\.__|\.addEventListener\(|\.prototype\.)\b/.test(trimmed)) {
+
+    // Reject CSS rules / declarations (e.g. ".buffering-track-fill { stroke-dasharray: 100; }")
+    if (/^[.#@]?[a-z0-9_-][\w\s.,#:>+~*()\[\]="'-]*\{\s*[\w-]+\s*:[^}]*;?\s*\}$/i.test(trimmed)) {
+      return false;
+    }
+
+    // Reject JavaScript / TypeScript / Python / SQL / module-loader code snippets
+    if (/^\s*(?:\(?\s*\(\)\s*=>|function\s*\*?\s*\w*\s*\(|(?:const|let|var)\s+\w+\s*=|class\s+\w+\s*[{:(]|import\s+.*?\s+from\s+|export\s+(?:default\s+|const\s+|let\s+|function\s+|class\s+)|def\s+\w+\s*\(|SELECT\s+.+\s+FROM\s+)|;\s*\}\)?\s*;?\s*$/i.test(trimmed)) {
+      return false;
+    }
+    if (/\b(SML\.load|webpackChunk|window\.__|document\.querySelector|console\.(?:log|warn|error)|\.addEventListener\(|\.prototype\.)\b/.test(trimmed)) {
       return false;
     }
     // If text is code-heavy (high proportion of programming syntax characters)
     const codeSymbols = (trimmed.match(/[{}\[\]();=><+\-*\/~^%$#@!&|]/g) || []).length;
     if (trimmed.length > 12 && (codeSymbols / trimmed.length) > 0.22) {
+      return false;
+    }
+    // Reject snippets containing multiple inline code statements (e.g. "a = 1; b = 2;")
+    const semicolons = (trimmed.match(/;/g) || []).length;
+    if (semicolons >= 2 && /[={}()<>]/.test(trimmed)) {
       return false;
     }
 
@@ -538,6 +553,12 @@
         }
 
         for (const child of childNodes) {
+          // Never collect HTML comments (nodeType 8), processing instructions, or other non-visible nodes
+          if (child.nodeType !== Node.ELEMENT_NODE && child.nodeType !== Node.TEXT_NODE) {
+            flushRun();
+            continue;
+          }
+
           if (child.nodeType === Node.ELEMENT_NODE) {
             const childTag = child.tagName.toUpperCase();
             if (IGNORED_TAGS.has(childTag) || isElementExcluded(child) || isBoilerplateContainer(child)) {
@@ -735,6 +756,7 @@
   function materializeWrappedRun(id, tracked) {
     const { runNodes, originalText } = tracked;
     if (!runNodes || runNodes.length === 0) return null;
+    if (runNodes.some(n => !n || (n.nodeType !== Node.ELEMENT_NODE && n.nodeType !== Node.TEXT_NODE))) return null;
     const first = runNodes[0];
     if (!first || !first.isConnected || !first.parentNode) return null;
     const parent = first.parentNode;
