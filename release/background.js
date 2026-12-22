@@ -292,13 +292,27 @@ async function translateWithDeepL(text, targetLang, settings) {
 }
 
 /**
- * Checks whether a returned translation indicates the source text is already in targetLang.
+ * Normalizes text for comparing whether a translation actually changed the source string.
+ */
+function normalizeComparableText(text) {
+  return String(text || '')
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Checks whether a returned translation indicates the source text is unchanged / already in targetLang.
+ * Skips no-op responses even when the detector misclassifies short UI labels (e.g. "Edit Avatar" -> "hu").
  */
 function isResultAlreadyTarget(originalText, res, targetLang) {
   const detectedBase = (res.detectedLang || '').toLowerCase().split('-')[0];
   const targetBase = (targetLang || 'en').toLowerCase().split('-')[0];
-  const isIdentical = originalText.trim().toLowerCase() === (res.translatedText || '').trim().toLowerCase();
-  return detectedBase === targetBase && isIdentical;
+  const isIdentical = normalizeComparableText(originalText) === normalizeComparableText(res.translatedText);
+  return isIdentical || (detectedBase === targetBase && !res.translatedText);
 }
 
 /**

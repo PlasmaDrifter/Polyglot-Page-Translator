@@ -48,5 +48,5 @@ To generate clean ZIP and XPI archives for submission:
 cd release && ./build.sh
 ```
 This produces:
-- `polyglot-page-translator-v0.4.5.zip` (for upload to the Mozilla Add-on Developer Hub)
+- `polyglot-page-translator-v0.4.6.zip` (for upload to the Mozilla Add-on Developer Hub)
 - `polyglot-page-translator.xpi` (for local standalone installation)

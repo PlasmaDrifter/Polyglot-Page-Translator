@@ -811,8 +811,11 @@
           continue;
         }
 
-        // Skip decorating or wrapping unchanged text when source language could not be identified
-        if (detectedLang === 'unknown' && originalText.trim().toLowerCase() === res.translatedText.trim().toLowerCase()) {
+        // Skip decorating or wrapping unchanged no-op translations regardless of guessed source language
+        // (prevents false indicators on short English labels misdetected as e.g. Hungarian/Estonian/etc.)
+        const normOrig = originalText.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').trim().toLowerCase();
+        const normTrans = res.translatedText.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (normOrig === normTrans) {
           if (tracked.element) {
             tracked.element.setAttribute('data-polyglot-skipped', 'true');
           } else {
