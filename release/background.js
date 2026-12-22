@@ -201,13 +201,16 @@ async function translateWithGoogle(text, targetLang) {
   const data = await response.json();
   // data[0] contains array of [[translatedChunk, originalChunk], ...]
   // data[2] contains detected source language code, e.g. "es", "ja", "fr"
+  // data[6] contains detection confidence in [0, 1] when available
   const chunks = data[0] || [];
   const translatedText = chunks.map(chunk => chunk[0] || '').join('');
   const detectedLang = (data[2] || 'unknown').toLowerCase();
+  const confidence = typeof data[6] === 'number' ? data[6] : null;
 
   return {
     translatedText: translatedText.trim(),
-    detectedLang
+    detectedLang,
+    confidence
   };
 }
 
@@ -309,10 +312,65 @@ function normalizeComparableText(text) {
  * Skips no-op responses even when the detector misclassifies short UI labels (e.g. "Edit Avatar" -> "hu").
  */
 function isResultAlreadyTarget(originalText, res, targetLang) {
+  if (res && res.rejectedLowConfidence) return true;
   const detectedBase = (res.detectedLang || '').toLowerCase().split('-')[0];
   const targetBase = (targetLang || 'en').toLowerCase().split('-')[0];
   const isIdentical = normalizeComparableText(originalText) === normalizeComparableText(res.translatedText);
   return isIdentical || (detectedBase === targetBase && !res.translatedText);
+}
+
+/**
+ * Returns the word count if text is a short ASCII Latin snippet (no diacritics or non-Latin scripts),
+ * otherwise returns 0. Used to gate extra language-detection confidence verification.
+ */
+function getShortAsciiLatinWordCount(text) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 48) return 0;
+  // Exclude any non-ASCII letter (covers non-Latin scripts AND accented Latin diacritics)
+  if (/[^\x00-\x7F]/.test(s)) return 0;
+  const words = s.match(/[A-Za-z]+(?:'[A-Za-z]+)?/g) || [];
+  return words.length > 0 && words.length <= 4 ? words.length : 0;
+}
+
+/**
+ * Returns true if a short ASCII Latin translation from clients5 batch should be verified
+ * via translate_a/single (client=gtx) for detection confidence.
+ */
+function shouldVerifyShortLatinDetection(text, res, targetLang) {
+  if (!res || typeof res.confidence === 'number') return false;
+  if (isResultAlreadyTarget(text, res, targetLang)) return false;
+  const detectedBase = (res.detectedLang || '').toLowerCase().split('-')[0];
+  const targetBase = (targetLang || 'en').toLowerCase().split('-')[0];
+  if (!detectedBase || detectedBase === 'unknown' || detectedBase === targetBase) return false;
+  return getShortAsciiLatinWordCount(text) > 0;
+}
+
+/**
+ * Returns true if a verified short ASCII Latin detection has too-low confidence to trust
+ * (e.g. proper noun "Tanya Roberts" -> Indonesian at 0.58 vs "On y va!" -> French at 0.94).
+ */
+function isLowConfidenceShortDetection(text, res) {
+  if (!res || typeof res.confidence !== 'number') return false;
+  const wc = getShortAsciiLatinWordCount(text);
+  if (wc === 0) return false;
+  const minConfidence = wc <= 2 ? 0.85 : 0.75;
+  return res.confidence < minConfidence;
+}
+
+/**
+ * Normalizes a verified Google result so low-confidence short ASCII Latin false positives
+ * (e.g. person names) are rejected and cached as unchanged target-language text.
+ */
+function finalizeGoogleResult(text, res) {
+  if (isLowConfidenceShortDetection(text, res)) {
+    return {
+      translatedText: text,
+      detectedLang: res.detectedLang,
+      confidence: res.confidence,
+      rejectedLowConfidence: true
+    };
+  }
+  return res;
 }
 
 /**
@@ -357,6 +415,7 @@ async function translateSnippet(text, targetLang, settings) {
       result = await translateWithDeepL(text, targetLang, settings);
     } else {
       result = await translateWithGoogle(text, targetLang);
+      result = finalizeGoogleResult(text, result);
     }
     if (result && result.translatedText) {
       setCache(settings.provider, targetLang, text, result);
@@ -448,6 +507,8 @@ async function translateBatch(items, targetLang, settings) {
 
         try {
           const batchResults = await translateWithGoogleBatch(texts, targetLang);
+          const verifyJobs = [];
+
           for (let j = 0; j < chunk.length; j++) {
             const item = chunk[j];
             const res = batchResults[j];
@@ -463,6 +524,11 @@ async function translateBatch(items, targetLang, settings) {
               continue;
             }
 
+            if (shouldVerifyShortLatinDetection(item.text, res, targetLang)) {
+              verifyJobs.push({ item, fallback: res });
+              continue;
+            }
+
             setCache(settings.provider, targetLang, item.text, res);
 
             resultsMap.set(item.id, {
@@ -472,6 +538,30 @@ async function translateBatch(items, targetLang, settings) {
               detectedLang: res.detectedLang,
               isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
             });
+          }
+
+          if (verifyJobs.length > 0) {
+            await Promise.all(verifyJobs.map(async ({ item, fallback }) => {
+              let finalRes = fallback;
+              try {
+                const verified = await queue.add(() => translateWithGoogle(item.text, targetLang));
+                if (verified && verified.translatedText) {
+                  finalRes = finalizeGoogleResult(item.text, verified);
+                }
+              } catch (verifyErr) {
+                console.warn('Confidence verification failed, using batch result:', verifyErr);
+              }
+
+              setCache(settings.provider, targetLang, item.text, finalRes);
+
+              resultsMap.set(item.id, {
+                id: item.id,
+                originalText: item.text,
+                translatedText: finalRes.translatedText,
+                detectedLang: finalRes.detectedLang,
+                isAlreadyTargetLang: isResultAlreadyTarget(item.text, finalRes, targetLang)
+              });
+            }));
           }
         } catch (err) {
           console.warn('Batch translation failed, falling back to single items:', err);
