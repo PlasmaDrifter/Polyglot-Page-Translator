@@ -4,6 +4,10 @@ A Firefox WebExtension (Manifest V3) designed to translate entire web pages cont
 
 Unlike standard translation tools that assume a single source language for an entire page, Polyglot inspects and translates each text block individually with automatic source language detection.
 
+## Screenshots
+
+![Polyglot Page Translator popup overview](docs/screenshots/polyglot-overview.png)
+
 ## Features
 
 - **Multi-Language Detection**: Detects and translates distinct languages across different sections of a single page in one pass.
