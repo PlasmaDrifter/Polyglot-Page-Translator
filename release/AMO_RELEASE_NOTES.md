@@ -1,9 +1,17 @@
-# Polyglot Page Translator v0.4.7
+# Polyglot Page Translator v0.4.9
 
-Simple release notes for AMO and GitHub (`v0.4.7`).
+Simple release notes for AMO and GitHub (`v0.4.9`).
 
-## What's New in Version 0.4.7
+## What's New in Version 0.4.9
 
-- Detection confidence verification for short ASCII Latin text:
-  - Kept the fast `clients5` batch endpoint for bulk translation speed while verifying short, changed, ASCII Latin results (up to 4 words, no diacritics/non-Latin scripts) against Google's `translate_a/single` (`client=gtx`) detection confidence score.
-  - Rejects low-confidence guesses (`< 0.85` for 1–2 words, `< 0.75` for 3–4 words) and caches them so person names and proper nouns (such as `"Tanya Roberts"` being mistranslated as Indonesian `"Roberts asked"`) are left untouched without affecting real short foreign phrases.
+- Edge-only translation indicators for grouped text:
+  - Collapses interior indicator markers (`dot-large`, `dot-small`, `brackets`, `arrows`) so split paragraphs and contiguous translated inline spans only show indicators at their outer start and end.
+  - Keeps separate `<p>` paragraphs, nested blocks, and text-separated labels independent, updates dynamically during live translation and setting changes, and clears cleanly on page restore.
+- Fixed custom indicator color picker in Firefox popups:
+  - Replaced the native `<input type="color">` dialog (which loses focus or drops changes inside toolbar popups) with an inline in-popup HSV saturation/brightness picker, hue slider, 8 extra swatches, and editable `#hex` input.
+- Simplified Processing indicator settings:
+  - Removed the separate `Popup status pulse` toggle; the Processing indicator card now shows `Toolbar icon badge` and `Corner pill on page`.
+- Reliability, performance, and cleanup:
+  - Prevented unverified short-Latin fallback results from being cached during transient errors, added fetch timeouts (`15s`), validated custom translation service URLs, and clamped concurrency safely.
+  - Released cloned DOM snapshots for skipped/unchanged blocks, avoided unnecessary DOM rescans on unrelated setting changes, cancelled pending auto-translate timers on manual translate/restore, and cleaned up selection popup accessibility, error handling, dark mode, and positioning.
+  - Removed the unused `scripting` permission along with dead CSS/JS code and duplicated helpers.

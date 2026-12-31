@@ -37,13 +37,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Settings view controls
   const indicatorStyleSelect = document.getElementById('indicator-style-select');
   const indicatorColorGroup = document.getElementById('indicator-color-group');
-  const indicatorColorInput = document.getElementById('indicator-color-input');
-  const indicatorColorHex = document.getElementById('indicator-color-hex');
+  const indicatorColorToggle = document.getElementById('indicator-color-toggle');
+  const indicatorColorHexInput = document.getElementById('indicator-color-hex-input');
+  const indicatorColorPopover = document.getElementById('indicator-color-popover');
+  const colorSvField = document.getElementById('color-sv-field');
+  const colorSvThumb = document.getElementById('color-sv-thumb');
+  const colorHueSlider = document.getElementById('color-hue-slider');
   const swatchButtons = Array.from(document.querySelectorAll('.swatch-btn'));
   const previewTextWrapper = document.getElementById('preview-text-wrapper');
   const chkProgressBadge = document.getElementById('chk-progress-badge');
   const chkProgressPill = document.getElementById('chk-progress-pill');
-  const chkProgressPopup = document.getElementById('chk-progress-popup');
   const chkAutoAll = document.getElementById('chk-auto-all');
   const chkSkipLocal = document.getElementById('chk-skip-local');
   const newDomainInput = document.getElementById('new-domain-input');
@@ -81,10 +84,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   let activeSettings = {};
   let lastStatusText = 'Ready';
   let lastIsWorking = false;
-  let showPopupProgressPulse = true;
   let statusResetTimer = null;
   let colorSaveTimer = null;
   let engineSaveTimer = null;
+  let translateRefreshTimer = null;
+  let currentColorHex = '#eab308';
+  let currentHsv = { h: 45, s: 0.97, v: 0.92 };
+  let isDraggingSv = false;
 
   const PREVIEW_STYLE_CLASSES = [
     'is-dot-large',
@@ -95,27 +101,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     'is-highlight'
   ];
 
-  function hexToRgba(hex, alpha = 0.18) {
-    let clean = (hex || '').replace('#', '').trim();
-    if (clean.length === 3) {
-      clean = clean.split('').map(c => c + c).join('');
-    }
-    if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
-      return `rgba(234, 179, 8, ${alpha})`;
-    }
-    const num = parseInt(clean, 16);
-    const r = (num >> 16) & 255;
-    const g = (num >> 8) & 255;
-    const b = num & 255;
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-
   function applyStatusIndicator(text, isWorking = false) {
     lastStatusText = text;
     lastIsWorking = Boolean(isWorking);
     statusIndicator.textContent = text;
     statusIndicator.classList.remove('is-saved');
-    statusIndicator.classList.toggle('is-working', lastIsWorking && showPopupProgressPulse);
+    statusIndicator.classList.toggle('is-working', lastIsWorking);
   }
 
   function showTransientNotice(text, isSuccess = true) {
@@ -126,7 +117,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     statusResetTimer = setTimeout(() => {
       statusIndicator.textContent = lastStatusText;
       statusIndicator.classList.remove('is-saved');
-      statusIndicator.classList.toggle('is-working', lastIsWorking && showPopupProgressPulse);
+      statusIndicator.classList.toggle('is-working', lastIsWorking);
     }, 1600);
   }
 
@@ -210,7 +201,53 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // 2. Indicator controls and live preview
+  // 2. Indicator controls, in-popup HSV color picker, and live preview
+  function hexToHsv(hex) {
+    const normalized = normalizeHexColor(hex) || '#eab308';
+    const num = parseInt(normalized.slice(1), 16);
+    const r = ((num >> 16) & 255) / 255;
+    const g = ((num >> 8) & 255) / 255;
+    const b = (num & 255) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const delta = max - min;
+
+    let h = 0;
+    if (delta !== 0) {
+      if (max === r) h = 60 * (((g - b) / delta) % 6);
+      else if (max === g) h = 60 * ((b - r) / delta + 2);
+      else h = 60 * ((r - g) / delta + 4);
+    }
+    if (h < 0) h += 360;
+    const s = max === 0 ? 0 : delta / max;
+    const v = max;
+    return { h, s, v };
+  }
+
+  function hsvToHex(h, s, v) {
+    const hue = ((h % 360) + 360) % 360;
+    const c = v * s;
+    const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+    const m = v - c;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+
+    if (hue < 60) { r = c; g = x; }
+    else if (hue < 120) { r = x; g = c; }
+    else if (hue < 180) { g = c; b = x; }
+    else if (hue < 240) { g = x; b = c; }
+    else if (hue < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+
+    const toHex = (n) => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  }
+
+  function clamp01(val) {
+    return Math.max(0, Math.min(1, val));
+  }
+
   function updateSwatchSelection(color) {
     const normalized = (color || '').toLowerCase();
     for (const btn of swatchButtons) {
@@ -219,14 +256,38 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  function updateIndicatorPreview() {
+  function renderColorPickerControls() {
+    colorHueSlider.value = String(Math.round(currentHsv.h));
+    colorSvField.style.backgroundColor = `hsl(${Math.round(currentHsv.h)}, 100%, 50%)`;
+    colorSvThumb.style.left = `${(currentHsv.s * 100).toFixed(2)}%`;
+    colorSvThumb.style.top = `${((1 - currentHsv.v) * 100).toFixed(2)}%`;
+    colorSvField.setAttribute('aria-valuenow', String(Math.round(currentHsv.s * 100)));
+    colorSvField.setAttribute('aria-valuetext', `Saturation ${Math.round(currentHsv.s * 100)}%, brightness ${Math.round(currentHsv.v * 100)}%`);
+    indicatorColorToggle.style.backgroundColor = currentColorHex;
+  }
+
+  function setColorPopoverOpen(open) {
+    indicatorColorPopover.hidden = !open;
+    indicatorColorToggle.setAttribute('aria-expanded', String(open));
+    if (open) {
+      renderColorPickerControls();
+    }
+  }
+
+  function updateIndicatorPreview(syncHexInput = true) {
     const style = indicatorStyleSelect.value || 'dot-large';
-    const color = indicatorColorInput.value || '#eab308';
+    const color = currentColorHex || '#eab308';
     const isNone = style === 'none';
 
     indicatorColorGroup.hidden = isNone;
-    indicatorColorHex.textContent = color.toLowerCase();
+    if (isNone) {
+      setColorPopoverOpen(false);
+    }
+    if (syncHexInput) {
+      indicatorColorHexInput.value = color;
+    }
     updateSwatchSelection(color);
+    renderColorPickerControls();
 
     document.documentElement.style.setProperty('--preview-color', color);
     document.documentElement.style.setProperty('--preview-highlight-bg', hexToRgba(color, 0.18));
@@ -235,6 +296,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!isNone) {
       previewTextWrapper.classList.add(`is-${style}`);
     }
+  }
+
+  function scheduleColorSave(color) {
+    clearTimeout(colorSaveTimer);
+    colorSaveTimer = setTimeout(() => {
+      colorSaveTimer = null;
+      persistSettings({ translationIndicatorColor: color });
+    }, 120);
+  }
+
+  function saveColorNow(color) {
+    clearTimeout(colorSaveTimer);
+    colorSaveTimer = null;
+    persistSettings({ translationIndicatorColor: color });
+  }
+
+  function setColorFromHex(hex, { saveImmediate = false, syncHexInput = true, syncHsv = true } = {}) {
+    const normalized = normalizeHexColor(hex);
+    if (!normalized) return false;
+    currentColorHex = normalized;
+    if (syncHsv) {
+      currentHsv = hexToHsv(normalized);
+    }
+    updateIndicatorPreview(syncHexInput);
+    if (saveImmediate) saveColorNow(normalized);
+    else scheduleColorSave(normalized);
+    return true;
+  }
+
+  function updateSvFromPointer(clientX, clientY, saveImmediate = false) {
+    const rect = colorSvField.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    currentHsv = {
+      ...currentHsv,
+      s: clamp01((clientX - rect.left) / rect.width),
+      v: clamp01(1 - (clientY - rect.top) / rect.height)
+    };
+    const hex = hsvToHex(currentHsv.h, currentHsv.s, currentHsv.v);
+    setColorFromHex(hex, { saveImmediate, syncHexInput: true, syncHsv: false });
   }
 
   indicatorStyleSelect.addEventListener('change', () => {
@@ -246,22 +346,107 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
-  indicatorColorInput.addEventListener('input', () => {
-    updateIndicatorPreview();
-    clearTimeout(colorSaveTimer);
-    colorSaveTimer = setTimeout(() => {
-      colorSaveTimer = null;
-      persistSettings({ translationIndicatorColor: indicatorColorInput.value });
-    }, 150);
+  indicatorColorToggle.addEventListener('click', () => {
+    setColorPopoverOpen(indicatorColorPopover.hidden);
+  });
+
+  indicatorColorPopover.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setColorPopoverOpen(false);
+      indicatorColorToggle.focus();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (indicatorColorPopover.hidden) return;
+    if (indicatorColorPopover.contains(e.target) || indicatorColorToggle.contains(e.target) || indicatorColorHexInput.contains(e.target)) {
+      return;
+    }
+    setColorPopoverOpen(false);
+  });
+
+  colorSvField.addEventListener('pointerdown', (e) => {
+    isDraggingSv = true;
+    if (colorSvField.setPointerCapture) {
+      try { colorSvField.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    updateSvFromPointer(e.clientX, e.clientY, false);
+  });
+
+  colorSvField.addEventListener('pointermove', (e) => {
+    if (!isDraggingSv) return;
+    updateSvFromPointer(e.clientX, e.clientY, false);
+  });
+
+  const finishSvDrag = (e) => {
+    if (!isDraggingSv) return;
+    isDraggingSv = false;
+    updateSvFromPointer(e.clientX, e.clientY, true);
+  };
+  colorSvField.addEventListener('pointerup', finishSvDrag);
+  colorSvField.addEventListener('pointercancel', finishSvDrag);
+
+  colorSvField.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 0.01 : 0.05;
+    let handled = true;
+    let nextS = currentHsv.s;
+    let nextV = currentHsv.v;
+    if (e.key === 'ArrowRight') nextS = clamp01(nextS + step);
+    else if (e.key === 'ArrowLeft') nextS = clamp01(nextS - step);
+    else if (e.key === 'ArrowUp') nextV = clamp01(nextV + step);
+    else if (e.key === 'ArrowDown') nextV = clamp01(nextV - step);
+    else handled = false;
+    if (!handled) return;
+    e.preventDefault();
+    currentHsv = { ...currentHsv, s: nextS, v: nextV };
+    setColorFromHex(hsvToHex(currentHsv.h, currentHsv.s, currentHsv.v), { saveImmediate: true, syncHsv: false });
+  });
+
+  colorHueSlider.addEventListener('input', () => {
+    currentHsv = { ...currentHsv, h: Number(colorHueSlider.value) || 0 };
+    setColorFromHex(hsvToHex(currentHsv.h, currentHsv.s, currentHsv.v), { saveImmediate: false, syncHsv: false });
+  });
+
+  colorHueSlider.addEventListener('change', () => {
+    currentHsv = { ...currentHsv, h: Number(colorHueSlider.value) || 0 };
+    const nextHex = hsvToHex(currentHsv.h, currentHsv.s, currentHsv.v);
+    const savedHex = normalizeHexColor(activeSettings.translationIndicatorColor);
+    const needsSave = colorSaveTimer !== null || nextHex !== savedHex;
+    setColorFromHex(nextHex, { saveImmediate: needsSave, syncHsv: false });
+  });
+
+  indicatorColorHexInput.addEventListener('input', () => {
+    const normalized = normalizeHexColor(indicatorColorHexInput.value);
+    if (normalized) {
+      setColorFromHex(normalized, { saveImmediate: false, syncHexInput: false, syncHsv: true });
+    }
+  });
+
+  const commitHexInput = () => {
+    const normalized = normalizeHexColor(indicatorColorHexInput.value);
+    if (normalized) {
+      const savedHex = normalizeHexColor(activeSettings.translationIndicatorColor);
+      const needsSave = colorSaveTimer !== null || normalized !== savedHex;
+      setColorFromHex(normalized, { saveImmediate: needsSave, syncHexInput: true, syncHsv: true });
+    } else {
+      indicatorColorHexInput.value = currentColorHex;
+    }
+  };
+  indicatorColorHexInput.addEventListener('change', commitHexInput);
+  indicatorColorHexInput.addEventListener('blur', commitHexInput);
+  indicatorColorHexInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitHexInput();
+    }
   });
 
   for (const btn of swatchButtons) {
     btn.addEventListener('click', () => {
       const color = btn.getAttribute('data-color');
       if (!color) return;
-      indicatorColorInput.value = color;
-      updateIndicatorPreview();
-      persistSettings({ translationIndicatorColor: color });
+      setColorFromHex(color, { saveImmediate: true, syncHexInput: true, syncHsv: true });
     });
   }
 
@@ -298,8 +483,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       deleteBtn.addEventListener('click', async () => {
         const updated = (activeSettings[settingKey] || []).filter(d => d !== domain);
-        renderDomainList(container, updated, emptyMessage, settingKey);
         await persistSettings({ [settingKey]: updated });
+        renderDomainList(container, activeSettings[settingKey] || [], emptyMessage, settingKey);
         syncCurrentHostToggles();
       });
 
@@ -366,12 +551,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     persistSettings({ showPageProgressPill: chkProgressPill.checked });
   });
 
-  chkProgressPopup.addEventListener('change', () => {
-    showPopupProgressPulse = chkProgressPopup.checked;
-    statusIndicator.classList.toggle('is-working', lastIsWorking && showPopupProgressPulse);
-    persistSettings({ showPopupProgressPulse });
-  });
-
   chkAutoAll.addEventListener('change', () => {
     persistSettings({ autoTranslateAllPages: chkAutoAll.checked });
   });
@@ -402,6 +581,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function saveEngineFields() {
+    const hadPending = engineSaveTimer !== null;
     clearTimeout(engineSaveTimer);
     engineSaveTimer = null;
     const rawConcurrency = parseInt(concurrencyInput.value, 10);
@@ -412,20 +592,31 @@ document.addEventListener('DOMContentLoaded', async () => {
       concurrencyInput.value = String(concurrencyLimit);
     }
 
-    persistSettings({
+    const next = {
       libreTranslateUrl: libreUrl.value.trim(),
       libreTranslateApiKey: libreKey.value.trim(),
       deeplApiKey: deeplKey.value.trim(),
       deeplApiUrl: deeplUrl.value,
       concurrencyLimit
-    });
+    };
+
+    const changed = hadPending ||
+      next.libreTranslateUrl !== (activeSettings.libreTranslateUrl || '') ||
+      next.libreTranslateApiKey !== (activeSettings.libreTranslateApiKey || '') ||
+      next.deeplApiKey !== (activeSettings.deeplApiKey || '') ||
+      next.deeplApiUrl !== (activeSettings.deeplApiUrl || 'https://api-free.deepl.com') ||
+      next.concurrencyLimit !== (activeSettings.concurrencyLimit || 6);
+
+    if (changed) {
+      persistSettings(next);
+    }
   }
 
   window.addEventListener('pagehide', () => {
     if (colorSaveTimer !== null) {
       clearTimeout(colorSaveTimer);
       colorSaveTimer = null;
-      persistSettings({ translationIndicatorColor: indicatorColorInput.value }, false);
+      persistSettings({ translationIndicatorColor: currentColorHex }, false);
     }
     if (engineSaveTimer !== null) {
       saveEngineFields();
@@ -466,61 +657,40 @@ document.addEventListener('DOMContentLoaded', async () => {
   modeReplace.addEventListener('change', onDisplayModeChange);
   modeBilingual.addEventListener('change', onDisplayModeChange);
 
-  chkAutoDomain.addEventListener('change', async () => {
+  async function toggleCurrentHostInList(enabled, primaryKey, secondaryKey) {
     if (!currentHost) return;
-    let allow = Array.isArray(activeSettings.autoTranslateDomains)
-      ? [...activeSettings.autoTranslateDomains]
+    let primary = Array.isArray(activeSettings[primaryKey])
+      ? [...activeSettings[primaryKey]]
       : [];
-    let deny = Array.isArray(activeSettings.excludedDomains)
-      ? [...activeSettings.excludedDomains]
+    let secondary = Array.isArray(activeSettings[secondaryKey])
+      ? [...activeSettings[secondaryKey]]
       : [];
 
-    if (chkAutoDomain.checked) {
-      if (!allow.includes(currentHost)) allow.push(currentHost);
-      deny = deny.filter(d => {
+    if (enabled) {
+      if (!primary.includes(currentHost)) primary.push(currentHost);
+      secondary = secondary.filter(d => {
         const clean = normalizeDomain(d);
         return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
       });
     } else {
-      allow = allow.filter(d => {
+      primary = primary.filter(d => {
         const clean = normalizeDomain(d);
         return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
       });
     }
 
-    renderDomains(allow);
-    renderExcludedDomains(deny);
-    await persistSettings({ autoTranslateDomains: allow, excludedDomains: deny });
+    await persistSettings({ [primaryKey]: primary, [secondaryKey]: secondary });
+    renderDomains(activeSettings.autoTranslateDomains || []);
+    renderExcludedDomains(activeSettings.excludedDomains || []);
     syncCurrentHostToggles();
+  }
+
+  chkAutoDomain.addEventListener('change', () => {
+    toggleCurrentHostInList(chkAutoDomain.checked, 'autoTranslateDomains', 'excludedDomains');
   });
 
   chkExcludeDomain.addEventListener('change', async () => {
-    if (!currentHost) return;
-    let allow = Array.isArray(activeSettings.autoTranslateDomains)
-      ? [...activeSettings.autoTranslateDomains]
-      : [];
-    let deny = Array.isArray(activeSettings.excludedDomains)
-      ? [...activeSettings.excludedDomains]
-      : [];
-
-    if (chkExcludeDomain.checked) {
-      if (!deny.includes(currentHost)) deny.push(currentHost);
-      allow = allow.filter(d => {
-        const clean = normalizeDomain(d);
-        return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
-      });
-    } else {
-      deny = deny.filter(d => {
-        const clean = normalizeDomain(d);
-        return clean !== currentHost && !currentHost.endsWith(`.${clean}`);
-      });
-    }
-
-    renderDomains(allow);
-    renderExcludedDomains(deny);
-    await persistSettings({ autoTranslateDomains: allow, excludedDomains: deny });
-    syncCurrentHostToggles();
-
+    await toggleCurrentHostInList(chkExcludeDomain.checked, 'excludedDomains', 'autoTranslateDomains');
     if (chkExcludeDomain.checked && currentTab && currentTab.id) {
       chrome.tabs.sendMessage(currentTab.id, { action: 'RESTORE_PAGE' }).catch(() => {});
     }
@@ -598,6 +768,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   chrome.runtime.onMessage.addListener((message, sender) => {
     if (message && message.action === 'UPDATE_TAB_STATE' && message.state) {
       if (currentTab && sender.tab && sender.tab.id === currentTab.id) {
+        clearTimeout(translateRefreshTimer);
+        translateRefreshTimer = null;
         updateUIWithState(message.state);
       }
     }
@@ -644,7 +816,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         displayMode
       });
 
-      setTimeout(refreshTabState, 1200);
+      clearTimeout(translateRefreshTimer);
+      translateRefreshTimer = setTimeout(() => {
+        translateRefreshTimer = null;
+        refreshTabState();
+      }, 1200);
     } catch (err) {
       console.error('Failed to dispatch translation:', err);
       applyStatusIndicator('Cannot translate this page', false);
@@ -654,6 +830,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   btnRestore.addEventListener('click', async () => {
     if (!currentTab || !currentTab.id) return;
+    clearTimeout(translateRefreshTimer);
+    translateRefreshTimer = null;
 
     try {
       await chrome.tabs.sendMessage(currentTab.id, { action: 'RESTORE_PAGE' });
@@ -836,13 +1014,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       ? 'none'
       : (activeSettings.translationIndicatorStyle || 'dot-large');
     indicatorStyleSelect.value = effectiveStyle;
-    indicatorColorInput.value = activeSettings.translationIndicatorColor || '#eab308';
+    currentColorHex = normalizeHexColor(activeSettings.translationIndicatorColor) || '#eab308';
+    currentHsv = hexToHsv(currentColorHex);
     updateIndicatorPreview();
 
     chkProgressBadge.checked = activeSettings.showBadgeProgress !== false;
     chkProgressPill.checked = activeSettings.showPageProgressPill !== false;
-    showPopupProgressPulse = activeSettings.showPopupProgressPulse !== false;
-    chkProgressPopup.checked = showPopupProgressPulse;
 
     chkAutoAll.checked = Boolean(activeSettings.autoTranslateAllPages);
     chkSkipLocal.checked = activeSettings.skipLocalWebapps !== false;

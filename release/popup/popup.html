@@ -114,8 +114,24 @@
                 <button type="button" class="swatch-btn swatch-orange" data-color="#f97316" aria-label="Orange" aria-pressed="false"></button>
               </div>
               <div class="color-picker-wrap">
-                <input type="color" id="indicator-color-input" class="color-input" value="#eab308" aria-label="Custom indicator color">
-                <span id="indicator-color-hex" class="color-hex">#eab308</span>
+                <button type="button" id="indicator-color-toggle" class="color-swatch-toggle" aria-expanded="false" aria-controls="indicator-color-popover" aria-label="Custom indicator color"></button>
+                <input type="text" id="indicator-color-hex-input" class="color-hex-input" value="#eab308" maxlength="7" aria-label="Indicator hex color" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="text">
+              </div>
+            </div>
+            <div id="indicator-color-popover" class="color-popover" hidden>
+              <div id="color-sv-field" class="color-sv-field" role="slider" tabindex="0" aria-label="Saturation and brightness" aria-valuemin="0" aria-valuemax="100" aria-valuenow="97">
+                <span id="color-sv-thumb" class="color-sv-thumb" aria-hidden="true"></span>
+              </div>
+              <input type="range" id="color-hue-slider" class="color-hue-slider" min="0" max="360" step="1" value="45" aria-label="Hue">
+              <div class="color-extra-swatches" role="group" aria-label="More indicator colors">
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#06b6d4" aria-label="Cyan" aria-pressed="false" style="background-color: #06b6d4;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#6366f1" aria-label="Indigo" aria-pressed="false" style="background-color: #6366f1;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#a855f7" aria-label="Violet" aria-pressed="false" style="background-color: #a855f7;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#ec4899" aria-label="Pink" aria-pressed="false" style="background-color: #ec4899;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#ef4444" aria-label="Red" aria-pressed="false" style="background-color: #ef4444;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#f59e0b" aria-label="Amber" aria-pressed="false" style="background-color: #f59e0b;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#84cc16" aria-label="Lime" aria-pressed="false" style="background-color: #84cc16;"></button>
+                <button type="button" class="swatch-btn swatch-btn-sm" data-color="#e2e8f0" aria-label="Silver" aria-pressed="false" style="background-color: #e2e8f0;"></button>
               </div>
             </div>
           </div>
@@ -147,16 +163,6 @@
               <span class="switch-text">Corner pill on page</span>
               <span class="switch-control">
                 <input type="checkbox" role="switch" id="chk-progress-pill" class="switch-input" checked>
-                <span class="switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-          </div>
-
-          <div class="switch-row">
-            <label class="switch-label" for="chk-progress-popup">
-              <span class="switch-text">Popup status pulse</span>
-              <span class="switch-control">
-                <input type="checkbox" role="switch" id="chk-progress-popup" class="switch-input" checked>
                 <span class="switch-track" aria-hidden="true"></span>
               </span>
             </label>

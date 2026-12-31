@@ -161,6 +161,13 @@
   filter: none !important;
 }
 
+/* Collapse interior markers so grouped fragments only show indicators at outer ends */
+.polyglot-replaced.polyglot-edge-hide-start::before,
+.polyglot-replaced.polyglot-edge-hide-end::after {
+  content: none !important;
+  display: none !important;
+}
+
 /* 5. Left Accent Bar */
 .polyglot-replaced.polyglot-indicator-bar {
   border-left: 3.5px solid var(--polyglot-dot-color, #eab308) !important;
@@ -179,31 +186,6 @@
 /* Text Unit Wrapper for Inline Runs */
 .polyglot-text-unit {
   display: inline;
-}
-
-
-
-/* Tooltip for Original Text in In-Place Mode */
-.polyglot-tooltip {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 0;
-  z-index: 2147483640;
-  max-width: 320px;
-  padding: 6px 10px;
-  background: #0f172a;
-  color: #f8fafc;
-  font-size: 12px;
-  line-height: 1.35;
-  border-radius: 4px;
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
-  pointer-events: none;
-  white-space: normal;
-  display: none;
-}
-
-.polyglot-replaced:hover > .polyglot-tooltip {
-  display: block;
 }
 
 /* Selection Translation Floating Modal */
@@ -227,10 +209,33 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
   margin-bottom: 6px;
   font-size: 11px;
   color: #64748b;
   font-weight: 600;
+}
+
+#polyglot-sel-close {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+#polyglot-sel-close:hover {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+#polyglot-sel-close:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
 }
 
 #polyglot-selection-card .polyglot-sel-body {
@@ -238,11 +243,21 @@
   word-break: break-word;
 }
 
-#polyglot-selection-card .polyglot-sel-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 8px;
+@media (prefers-color-scheme: dark) {
+  #polyglot-selection-card {
+    background: #0f172a;
+    color: #f1f5f9;
+    border-color: #334155;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  }
+
+  #polyglot-selection-card .polyglot-sel-header {
+    color: #94a3b8;
+  }
+
+  #polyglot-selection-card .polyglot-sel-body {
+    color: #e2e8f0;
+  }
 }
 
 /* Ephemeral In-Page Processing Pill */

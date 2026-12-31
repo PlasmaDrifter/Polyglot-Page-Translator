@@ -89,28 +89,6 @@ function hasNonAsciiLatinLetter(text) {
 }
 
 /**
- * Checks if a string has translatable textual content (not just punctuation, numbers, symbols)
- */
-function isTranslatableText(text) {
-  if (!text || typeof text !== 'string') return false;
-  const trimmed = text.trim();
-  if (trimmed.length < 2) return false;
-
-  // Must contain at least one letter or ideograph
-  const hasLetters = /[\p{L}\p{M}\p{N}]/u.test(trimmed);
-  if (!hasLetters) return false;
-
-  // Skip strings that are purely numeric, currency, timestamps, emojis (incl. ZWJ/variation selectors), or symbols
-  const isOnlyNumbersOrSymbols = /^[\d\s\p{P}\p{S}\p{M}\p{Cf}]+$/u.test(trimmed);
-  if (isOnlyNumbersOrSymbols) return false;
-
-  // Skip URLs
-  if (/^(https?:\/\/|www\.)[^\s]+$/i.test(trimmed)) return false;
-
-  return true;
-}
-
-/**
  * Quick heuristic to check if text contains non-Latin scripts
  */
 function detectScriptHint(text) {
@@ -342,6 +320,45 @@ function normalizeText(text) {
 }
 
 /**
+ * Normalizes text for comparing whether a translation actually changed the source string.
+ */
+function normalizeComparableText(text) {
+  return String(text || '')
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Normalizes a #rgb or #rrggbb hex color string to lowercase #rrggbb, or returns null.
+ */
+function normalizeHexColor(raw) {
+  if (typeof raw !== 'string') return null;
+  let clean = raw.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+    clean = clean.split('').map(c => c + c).join('');
+  }
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return `#${clean.toLowerCase()}`;
+}
+
+/**
+ * Converts a hex color string to an rgba() CSS value, falling back to default yellow if invalid.
+ */
+function hexToRgba(hex, alpha = 0.18) {
+  const normalized = normalizeHexColor(hex);
+  if (!normalized) return `rgba(234, 179, 8, ${alpha})`;
+  const num = parseInt(normalized.slice(1), 16);
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/**
  * Checks whether an element or any of its parents has translate="no" or class="notranslate"
  */
 function isElementExcluded(el) {
@@ -367,13 +384,15 @@ if (typeof module !== 'undefined' && module.exports) {
     SCRIPT_PATTERNS,
     hasNonLatinLetter,
     hasNonAsciiLatinLetter,
-    isTranslatableText,
     detectScriptHint,
     isLikelyTargetLanguage,
     normalizeDomain,
     matchesDomainList,
     isLocalOrPrivateHost,
     normalizeText,
+    normalizeComparableText,
+    normalizeHexColor,
+    hexToRgba,
     isElementExcluded
   };
 }

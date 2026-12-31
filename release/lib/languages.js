@@ -111,22 +111,14 @@ const SUPPORTED_LANGUAGES = [
 
 function getLanguageName(code) {
   if (!code) return 'Unknown';
-  const cleanCode = code.toLowerCase().split('-')[0];
-  const exact = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === code.toLowerCase());
+  const lower = code.toLowerCase();
+  const cleanCode = lower.split('-')[0];
+  const exact = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === lower);
   if (exact) return exact.name;
   const partial = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === cleanCode);
   return partial ? partial.name : code.toUpperCase();
 }
 
-function getLanguageNative(code) {
-  if (!code) return 'Unknown';
-  const cleanCode = code.toLowerCase().split('-')[0];
-  const exact = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === code.toLowerCase());
-  if (exact) return exact.native;
-  const partial = SUPPORTED_LANGUAGES.find(l => l.code.toLowerCase() === cleanCode);
-  return partial ? partial.native : code.toUpperCase();
-}
-
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SUPPORTED_LANGUAGES, getLanguageName, getLanguageNative };
+  module.exports = { SUPPORTED_LANGUAGES, getLanguageName };
 }

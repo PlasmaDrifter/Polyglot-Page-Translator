@@ -27,30 +27,30 @@
   let progressPillEl = null;
   let progressShowTimer = null;
   let progressHideTimer = null;
-  
-  // Track translated units: id -> { element, isWrapped, originalHTML, originalText, detectedLang, translatedText, displayMode, injectedNode }
+  let autoTranslateTimer = null;
+
+  const ALL_INDICATOR_CLASSES = [
+    'polyglot-indicator-dot-large',
+    'polyglot-indicator-dot-small',
+    'polyglot-indicator-brackets',
+    'polyglot-indicator-arrows',
+    'polyglot-indicator-bar',
+    'polyglot-indicator-highlight'
+  ];
+  const INDICATOR_EDGE_HIDE_START = 'polyglot-edge-hide-start';
+  const INDICATOR_EDGE_HIDE_END = 'polyglot-edge-hide-end';
+
+  // Track translated units: id -> { element, parentElement, runNodes, isWrapped, originalChildNodes, originalText, displayMode, injectedNode }
   const trackedUnits = new Map();
   const languageStats = {};
   let totalTranslatedCount = 0;
 
-  function hexToRgba(hex, alpha = 0.16) {
-    let clean = (hex || '').replace('#', '').trim();
-    if (clean.length === 3) {
-      clean = clean.split('').map(c => c + c).join('');
-    }
-    if (clean.length !== 6) return `rgba(234, 179, 8, ${alpha})`;
-    const r = parseInt(clean.substring(0, 2), 16);
-    const g = parseInt(clean.substring(2, 4), 16);
-    const b = parseInt(clean.substring(4, 6), 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-
   function applyIndicatorStyle(color) {
-    if (color) {
-      document.documentElement.style.setProperty('--polyglot-dot-color', color);
-      document.documentElement.style.setProperty('--polyglot-highlight-bg', hexToRgba(color, 0.18));
-      document.documentElement.style.setProperty('--polyglot-hover-tint', hexToRgba(color, 0.12));
-    }
+    const validColor = normalizeHexColor(color);
+    if (!validColor) return;
+    document.documentElement.style.setProperty('--polyglot-dot-color', validColor);
+    document.documentElement.style.setProperty('--polyglot-highlight-bg', hexToRgba(validColor, 0.18));
+    document.documentElement.style.setProperty('--polyglot-hover-tint', hexToRgba(validColor, 0.12));
   }
 
   function getIndicatorClass(style) {
@@ -441,10 +441,8 @@
    */
   function isBoilerplateContainer(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
-    if (el.tagName === 'NAV') return true;
-    if (el.matches && el.matches(BOILERPLATE_SELECTOR)) return true;
-    if (el.closest(BOILERPLATE_SELECTOR)) return true;
-    return false;
+    if (typeof el.tagName === 'string' && el.tagName.toUpperCase() === 'NAV') return true;
+    return Boolean(el.closest && el.closest(BOILERPLATE_SELECTOR));
   }
 
   /**
@@ -463,7 +461,7 @@
     // Also include any standalone leaf custom elements (e.g. <custom-text> without child tags)
     // Never include container custom elements (Web Components like <shreddit-post>, <shreddit-comment>)
     root.querySelectorAll('*').forEach(el => {
-      if (el.tagName.includes('-') && !seenElements.has(el)) {
+      if (typeof el.tagName === 'string' && el.tagName.includes('-') && !seenElements.has(el)) {
         if (el.children.length === 0 && !isElementExcluded(el) && !isBoilerplateContainer(el)) {
           elements.push(el);
           seenElements.add(el);
@@ -488,8 +486,9 @@
         el.id === 'polyglot-progress-pill'
       )) continue;
 
-      const isHeading = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].includes(el.tagName) || el.getAttribute('slot') === 'title';
-      const isProse = PROSE_TAGS.has(el.tagName.toUpperCase()) || el.getAttribute('slot') === 'title';
+      const elTagUpper = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+      const isHeading = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'].includes(elTagUpper) || el.getAttribute('slot') === 'title';
+      const isProse = PROSE_TAGS.has(elTagUpper) || el.getAttribute('slot') === 'title';
 
       // Check child element composition
       const childElements = Array.from(el.children);
@@ -607,34 +606,7 @@
     return units;
   }
 
-  /**
-   * Main Translation Controller
-   */
-  async function translatePage(targetLang = 'en', displayMode = 'replace') {
-    if (isTranslating) return;
-    isTranslating = true;
-    currentTargetLang = targetLang;
-    currentDisplayMode = displayMode;
-    applyIndicatorStyle(translationIndicatorColor);
-
-    // Start observing early so content arriving during initial translation is queued
-    startMutationObserver();
-
-    const candidateUnits = collectCandidateUnits(document.body, targetLang);
-    if (candidateUnits.length === 0) {
-      isTranslating = false;
-      isPageTranslated = true;
-      syncTabState();
-      if (pendingAddedRoots.size > 0) {
-        clearTimeout(mutationTimeout);
-        mutationTimeout = setTimeout(() => {
-          if (isPageTranslated && !isTranslating) translateNewNodes();
-        }, 100);
-      }
-      return;
-    }
-
-    // Prepare batch items without mutating DOM wrappers for runs
+  function prepareBatchItems(candidateUnits, targetLang, displayMode) {
     const batchItems = [];
     for (const unit of candidateUnits) {
       const el = unit.element;
@@ -643,10 +615,10 @@
         ? normalizeText(unit.runNodes.map(n => n.textContent || '').join(''))
         : normalizeText(el.textContent || '');
       if (!originalText) continue;
-      const scriptHint = getElementLangHint(sourceEl, originalText);
+      const langHint = getElementLangHint(sourceEl, originalText);
 
       // Final fast check before network: skip sending only if confidently in target language
-      if (!hasNonLatinLetter(originalText) && isLikelyTargetLanguage(originalText, targetLang, scriptHint)) {
+      if (!hasNonLatinLetter(originalText) && isLikelyTargetLanguage(originalText, targetLang, langHint)) {
         if (el) el.setAttribute('data-polyglot-skipped', 'true');
         continue;
       }
@@ -667,17 +639,31 @@
         originalChildNodes,
         originalText,
         displayMode,
-        scriptHint,
         injectedNode: null
       });
 
-      batchItems.push({
-        id,
-        text: originalText,
-        scriptHint
-      });
+      batchItems.push({ id, text: originalText });
     }
+    return batchItems;
+  }
 
+  /**
+   * Main Translation Controller
+   */
+  async function translatePage(targetLang = 'en', displayMode = 'replace') {
+    clearTimeout(autoTranslateTimer);
+    autoTranslateTimer = null;
+    if (isTranslating) return;
+    isTranslating = true;
+    currentTargetLang = targetLang;
+    currentDisplayMode = displayMode;
+    applyIndicatorStyle(translationIndicatorColor);
+
+    // Start observing early so content arriving during initial translation is queued
+    startMutationObserver();
+
+    const candidateUnits = collectCandidateUnits(document.body, targetLang);
+    const batchItems = prepareBatchItems(candidateUnits, targetLang, displayMode);
     if (batchItems.length === 0) {
       isTranslating = false;
       isPageTranslated = true;
@@ -779,12 +765,102 @@
     return span;
   }
 
+  function getGroupContainer(el) {
+    let curr = el ? el.parentElement : null;
+    while (curr && curr !== document.body && curr !== document.documentElement) {
+      const tag = (curr.tagName || '').toUpperCase();
+      if (BLOCK_TAGS.has(tag) || curr.getAttribute('slot') === 'title') {
+        return curr;
+      }
+      curr = curr.parentElement;
+    }
+    return curr || null;
+  }
+
+  function isProseContainer(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    return PROSE_TAGS.has(tag) || el.getAttribute('slot') === 'title';
+  }
+
+  function isInlineReplacedUnit(el) {
+    if (!el || !el.classList || !el.classList.contains('polyglot-replaced')) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    return el.classList.contains('polyglot-text-unit') || !BLOCK_TAGS.has(tag);
+  }
+
+  function applyEdgeGroupClasses(group) {
+    if (group.length <= 1) return;
+    for (let i = 0; i < group.length; i++) {
+      const el = group[i];
+      if (i > 0) el.classList.add(INDICATOR_EDGE_HIDE_START);
+      if (i < group.length - 1) el.classList.add(INDICATOR_EDGE_HIDE_END);
+    }
+  }
+
+  function isTransparentSeparator(node) {
+    if (!node) return true;
+    if (node.nodeType === Node.TEXT_NODE) {
+      return !node.textContent || node.textContent.trim().length === 0;
+    }
+    return node.nodeType !== Node.ELEMENT_NODE;
+  }
+
+  /**
+   * Hides interior start/end indicator pseudo-elements when multiple translated
+   * inline units belong to the same prose block or sit contiguously in one parent.
+   */
+  function syncIndicatorBoundaries(scope = document) {
+    const replaced = Array.from(scope.querySelectorAll('.polyglot-replaced'));
+    if (replaced.length === 0) return;
+
+    for (const el of replaced) {
+      el.classList.remove(INDICATOR_EDGE_HIDE_START, INDICATOR_EDGE_HIDE_END);
+    }
+
+    const proseGroups = new Map();
+    const nonProseParents = new Set();
+
+    for (const el of replaced) {
+      if (!isInlineReplacedUnit(el)) continue;
+      const container = getGroupContainer(el);
+      if (container && isProseContainer(container)) {
+        if (!proseGroups.has(container)) {
+          proseGroups.set(container, []);
+        }
+        proseGroups.get(container).push(el);
+      } else if (el.parentElement) {
+        nonProseParents.add(el.parentElement);
+      }
+    }
+
+    for (const group of proseGroups.values()) {
+      applyEdgeGroupClasses(group);
+    }
+
+    for (const parent of nonProseParents) {
+      const children = Array.from(parent.childNodes || []);
+      let run = [];
+      for (const node of children) {
+        if (isTransparentSeparator(node)) continue;
+        if (node.nodeType === Node.ELEMENT_NODE && isInlineReplacedUnit(node)) {
+          run.push(node);
+        } else {
+          applyEdgeGroupClasses(run);
+          run = [];
+        }
+      }
+      applyEdgeGroupClasses(run);
+    }
+  }
+
   /**
    * Applies returned translations to the DOM
    */
   function applyTranslations(results, displayMode, targetLang) {
     const prevApplying = isApplyingMutations;
     isApplyingMutations = true;
+    let didApplyReplace = false;
     try {
       for (const res of results) {
         const tracked = trackedUnits.get(res.id);
@@ -801,26 +877,13 @@
           continue;
         }
 
-        // If already in target language and unchanged, leave DOM completely untouched (never wrap runs)
-        if (res.isAlreadyTargetLang) {
+        // Skip decorating or wrapping unchanged/already-target responses and release cloned DOM snapshots
+        if (res.isAlreadyTargetLang || normalizeComparableText(originalText) === normalizeComparableText(res.translatedText)) {
           if (tracked.element) {
+            tracked.element.removeAttribute('data-polyglot-id');
             tracked.element.setAttribute('data-polyglot-skipped', 'true');
-          } else {
-            trackedUnits.delete(res.id);
           }
-          continue;
-        }
-
-        // Skip decorating or wrapping unchanged no-op translations regardless of guessed source language
-        // (prevents false indicators on short English labels misdetected as e.g. Hungarian/Estonian/etc.)
-        const normOrig = originalText.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').trim().toLowerCase();
-        const normTrans = res.translatedText.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/\s+/g, ' ').trim().toLowerCase();
-        if (normOrig === normTrans) {
-          if (tracked.element) {
-            tracked.element.setAttribute('data-polyglot-skipped', 'true');
-          } else {
-            trackedUnits.delete(res.id);
-          }
+          trackedUnits.delete(res.id);
           continue;
         }
 
@@ -849,7 +912,8 @@
         if (displayMode === 'bilingual') {
           if (!element.parentNode) continue;
           // Create a bilingual translation block/inline element
-          const isInline = element.tagName === 'SPAN' || element.tagName === 'A';
+          const tagUpper = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : '';
+          const isInline = tagUpper === 'SPAN' || tagUpper === 'A';
           const transNode = document.createElement(isInline ? 'span' : 'div');
           transNode.className = isInline ? 'polyglot-translation-inline' : 'polyglot-translation-block';
           transNode.setAttribute('data-polyglot-for', String(res.id));
@@ -872,6 +936,7 @@
           tracked.injectedNode = transNode;
         } else {
           // In-place replacement mode
+          didApplyReplace = true;
           element.classList.add('polyglot-replaced');
           const indicatorClass = getIndicatorClass(translationIndicatorStyle);
           if (showTranslationIndicator && indicatorClass) {
@@ -896,6 +961,9 @@
           }
         }
       }
+      if (didApplyReplace) {
+        syncIndicatorBoundaries(document);
+      }
     } finally {
       isApplyingMutations = prevApplying;
     }
@@ -905,11 +973,13 @@
    * Restores the page to its original pristine state
    */
   function restorePage() {
+    clearTimeout(autoTranslateTimer);
+    autoTranslateTimer = null;
     translateRunId++;
     stopMutationObserver();
 
     // 1. Restore modified units
-    for (const [id, tracked] of trackedUnits.entries()) {
+    for (const tracked of trackedUnits.values()) {
       const { element, isWrapped, originalChildNodes, injectedNode, displayMode } = tracked;
       if (element && element.parentNode) {
         if (isWrapped) {
@@ -930,12 +1000,9 @@
             }
             element.classList.remove(
               'polyglot-replaced',
-              'polyglot-indicator-dot-large',
-              'polyglot-indicator-dot-small',
-              'polyglot-indicator-brackets',
-              'polyglot-indicator-arrows',
-              'polyglot-indicator-bar',
-              'polyglot-indicator-highlight'
+              ...ALL_INDICATOR_CLASSES,
+              INDICATOR_EDGE_HIDE_START,
+              INDICATOR_EDGE_HIDE_END
             );
             element.removeAttribute('data-polyglot-detected');
             element.removeAttribute('title');
@@ -951,7 +1018,7 @@
       }
     }
 
-    // 3. Clean up any stray polyglot elements
+    // 3. Clean up any stray polyglot elements or leftover indicator classes
     document.querySelectorAll('.polyglot-translation-block, .polyglot-translation-inline').forEach(el => el.remove());
     document.querySelectorAll('.polyglot-text-unit').forEach(el => {
       // If any wrapped span remains, unwrap it
@@ -959,6 +1026,16 @@
         el.parentNode.insertBefore(el.firstChild, el);
       }
       el.remove();
+    });
+    document.querySelectorAll('.polyglot-replaced').forEach(el => {
+      el.classList.remove(
+        'polyglot-replaced',
+        ...ALL_INDICATOR_CLASSES,
+        INDICATOR_EDGE_HIDE_START,
+        INDICATOR_EDGE_HIDE_END
+      );
+      el.removeAttribute('data-polyglot-detected');
+      el.removeAttribute('title');
     });
     document.querySelectorAll('[data-polyglot-id], [data-polyglot-skipped]').forEach(el => {
       el.removeAttribute('data-polyglot-id');
@@ -1021,7 +1098,11 @@
         } else if (m.addedNodes && m.addedNodes.length > 0) {
           for (const node of m.addedNodes) {
             if (node.nodeType === Node.ELEMENT_NODE) {
-              if (isPolyglotNode(node) || isElementExcluded(node)) continue;
+              if (
+                isPolyglotNode(node) ||
+                isElementExcluded(node) ||
+                node.closest?.('#polyglot-selection-card, #polyglot-progress-pill, .polyglot-translation-block, .polyglot-translation-inline')
+              ) continue;
               pendingAddedRoots.add(node);
               hasMeaningfulAdditions = true;
             } else if (node.nodeType === Node.TEXT_NODE && node.textContent && node.textContent.trim().length >= 2) {
@@ -1100,45 +1181,7 @@
 
       if (newUnits.length === 0) return;
 
-      const batchItems = [];
-      for (const unit of newUnits) {
-        const el = unit.element;
-        const sourceEl = el || unit.parentElement;
-        const originalText = unit.runNodes
-          ? normalizeText(unit.runNodes.map(n => n.textContent || '').join(''))
-          : normalizeText(el.textContent || '');
-        if (!originalText) continue;
-        const scriptHint = getElementLangHint(sourceEl, originalText);
-
-        // Fast check before network: skip only if confidently in target language
-        if (!hasNonLatinLetter(originalText) && isLikelyTargetLanguage(originalText, currentTargetLang, scriptHint)) {
-          if (el) el.setAttribute('data-polyglot-skipped', 'true');
-          continue;
-        }
-
-        const id = ++elementIdCounter;
-        const originalChildNodes = unit.runNodes
-          ? unit.runNodes.map(n => n.cloneNode(true))
-          : Array.from(el.childNodes).map(n => n.cloneNode(true));
-        if (el) {
-          el.setAttribute('data-polyglot-id', String(id));
-        }
-
-        trackedUnits.set(id, {
-          element: el,
-          parentElement: unit.parentElement || null,
-          runNodes: unit.runNodes || null,
-          isWrapped: unit.isWrapped,
-          originalChildNodes,
-          originalText,
-          displayMode: currentDisplayMode,
-          scriptHint,
-          injectedNode: null
-        });
-
-        batchItems.push({ id, text: originalText, scriptHint });
-      }
-
+      const batchItems = prepareBatchItems(newUnits, currentTargetLang, currentDisplayMode);
       if (batchItems.length === 0) return;
 
       const CHUNK_SIZE = 25;
@@ -1201,30 +1244,6 @@
     }
   }
 
-  /**
-   * Helper to format concise, non-cluttered language statistics summary
-   */
-  function formatLanguageSummary() {
-    const keys = Object.keys(languageStats);
-    if (keys.length === 0) {
-      return totalTranslatedCount > 0 ? `Translated ${totalTranslatedCount} blocks.` : 'Page translated.';
-    }
-
-    const sorted = keys.sort((a, b) => languageStats[b] - languageStats[a]);
-    const topCount = 3;
-    const topLangs = sorted.slice(0, topCount).map(k => `${getLanguageName(k)}: ${languageStats[k]}`);
-
-    let summary = `Translated ${totalTranslatedCount} blocks across ${keys.length} ${keys.length === 1 ? 'language' : 'languages'}`;
-    if (keys.length <= topCount) {
-      summary += ` (${topLangs.join(', ')})`;
-    } else {
-      const remaining = keys.length - topCount;
-      summary += ` (${topLangs.join(', ')} + ${remaining} more)`;
-    }
-
-    return summary;
-  }
-
   function buildTabState() {
     const active = (isTranslating || isSendingDynamicBatch) && activeProgressTotal > 0;
     return {
@@ -1270,17 +1289,19 @@
     const card = document.createElement('div');
     card.id = 'polyglot-selection-card';
     card.setAttribute('translate', 'no');
+    const maxLeft = Math.max(10, window.scrollX + document.documentElement.clientWidth - 240);
     card.style.top = `${window.scrollY + rect.bottom + 6}px`;
-    card.style.left = `${Math.max(10, window.scrollX + rect.left)}px`;
+    card.style.left = `${Math.min(maxLeft, Math.max(10, window.scrollX + rect.left))}px`;
     const header = document.createElement('div');
     header.className = 'polyglot-sel-header';
 
     const headerTitle = document.createElement('span');
     headerTitle.textContent = 'Translating selection...';
 
-    const headerClose = document.createElement('span');
+    const headerClose = document.createElement('button');
+    headerClose.type = 'button';
     headerClose.id = 'polyglot-sel-close';
-    headerClose.style.cursor = 'pointer';
+    headerClose.setAttribute('aria-label', 'Close translation');
     headerClose.textContent = '✕';
 
     header.appendChild(headerTitle);
@@ -1303,14 +1324,25 @@
         targetLang
       });
 
-      if (response && response.results && response.results[0]) {
+      if (!card.isConnected) return;
+      if (response && response.success && response.results && response.results[0]) {
         const item = response.results[0];
-        const langName = getLanguageName(item.detectedLang);
-        card.querySelector('.polyglot-sel-header span').textContent = `${langName} → ${getLanguageName(targetLang)}`;
-        card.querySelector('.polyglot-sel-body').textContent = item.translatedText;
+        if (item.error) {
+          headerTitle.textContent = 'Translation failed';
+          body.textContent = item.error;
+        } else {
+          const langName = getLanguageName(item.detectedLang);
+          headerTitle.textContent = `${langName} → ${getLanguageName(targetLang)}`;
+          body.textContent = item.translatedText;
+        }
+      } else {
+        headerTitle.textContent = 'Translation failed';
+        body.textContent = (response && response.error) || 'Empty translation response';
       }
     } catch (err) {
-      card.querySelector('.polyglot-sel-body').textContent = `Translation failed: ${err.message}`;
+      if (!card.isConnected) return;
+      headerTitle.textContent = 'Translation failed';
+      body.textContent = err.message;
     }
   }
 
@@ -1330,6 +1362,7 @@
    * Message listener from popup / background
    */
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || typeof message.action !== 'string') return false;
     if (message.action === 'TRANSLATE_PAGE') {
       if (isPageTranslated && !isTranslating) {
         restorePage();
@@ -1345,7 +1378,7 @@
       translateSelection(message.selectedText, message.targetLang);
       sendResponse({ success: true });
     }
-    return true;
+    return false;
   });
 
   // Check settings and auto-translate on initial page load
@@ -1385,7 +1418,9 @@
       );
 
       if (shouldAutoTranslate) {
-        setTimeout(() => {
+        clearTimeout(autoTranslateTimer);
+        autoTranslateTimer = setTimeout(() => {
+          autoTranslateTimer = null;
           translatePage(targetLang, displayMode);
         }, 800);
       }
@@ -1396,6 +1431,10 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.settings && changes.settings.newValue) {
       const updated = changes.settings.newValue;
+      const prevShowIndicator = showTranslationIndicator;
+      const prevStyle = translationIndicatorStyle;
+      const prevColor = translationIndicatorColor;
+
       if (typeof updated.showTranslationIndicator === 'boolean') {
         showTranslationIndicator = updated.showTranslationIndicator;
       }
@@ -1408,30 +1447,23 @@
       if (updated.translationIndicatorStyle) {
         translationIndicatorStyle = updated.translationIndicatorStyle;
       }
-
-      // Update all replaced elements on active page
-      const allIndicatorClasses = [
-        'polyglot-indicator-dot-large',
-        'polyglot-indicator-dot-small',
-        'polyglot-indicator-brackets',
-        'polyglot-indicator-arrows',
-        'polyglot-indicator-bar',
-        'polyglot-indicator-highlight'
-      ];
-
-      const indicatorClass = getIndicatorClass(translationIndicatorStyle);
-      document.querySelectorAll('.polyglot-replaced').forEach(el => {
-        el.classList.remove(...allIndicatorClasses);
-        if (showTranslationIndicator && indicatorClass) {
-          el.classList.add(indicatorClass);
-        }
-      });
-
       if (updated.translationIndicatorColor) {
         translationIndicatorColor = updated.translationIndicatorColor;
-        if (isPageTranslated || isTranslating) {
-          applyIndicatorStyle(translationIndicatorColor);
-        }
+      }
+
+      if (showTranslationIndicator !== prevShowIndicator || translationIndicatorStyle !== prevStyle) {
+        const indicatorClass = getIndicatorClass(translationIndicatorStyle);
+        document.querySelectorAll('.polyglot-replaced').forEach(el => {
+          el.classList.remove(...ALL_INDICATOR_CLASSES, INDICATOR_EDGE_HIDE_START, INDICATOR_EDGE_HIDE_END);
+          if (showTranslationIndicator && indicatorClass) {
+            el.classList.add(indicatorClass);
+          }
+        });
+        syncIndicatorBoundaries(document);
+      }
+
+      if (translationIndicatorColor !== prevColor && (isPageTranslated || isTranslating)) {
+        applyIndicatorStyle(translationIndicatorColor);
       }
     }
   });

@@ -28,14 +28,11 @@ const DEFAULT_SETTINGS = {
   libreTranslateApiKey: '',
   deeplApiKey: '',
   deeplApiUrl: 'https://api-free.deepl.com',
-  showLanguageBadges: true,
-  showOriginalOnHover: true,
   showTranslationIndicator: true,
   translationIndicatorStyle: 'dot-large',
   translationIndicatorColor: '#eab308',
   showBadgeProgress: true,
   showPageProgressPill: true,
-  showPopupProgressPulse: true,
   autoTranslateAllPages: false,
   skipLocalWebapps: true,
   autoTranslateDomains: [],
@@ -107,16 +104,42 @@ function updateTabBadge(tabId, state, settings) {
   badgeTimers.set(tabId, timer);
 }
 
+function clampConcurrency(limit) {
+  const parsed = Number(limit);
+  if (!Number.isFinite(parsed)) return DEFAULT_SETTINGS.concurrencyLimit;
+  return Math.max(1, Math.min(Math.round(parsed), 12));
+}
+
+function getFetchSignal(timeoutMs = 15000) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(timeoutMs);
+  }
+  return undefined;
+}
+
+function normalizeServiceBaseUrl(rawUrl, fallbackUrl) {
+  const candidate = String(rawUrl || '').trim() || fallbackUrl;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Invalid protocol');
+    }
+    return parsed.toString().replace(/\/+$/, '');
+  } catch (e) {
+    throw new Error(`Invalid translation service URL: ${candidate}`);
+  }
+}
+
 // Concurrency Semaphore
 class RequestQueue {
   constructor(concurrency = 6) {
-    this.concurrency = concurrency;
+    this.concurrency = clampConcurrency(concurrency);
     this.running = 0;
     this.queue = [];
   }
 
   setConcurrency(limit) {
-    this.concurrency = Math.max(1, Math.min(limit, 12));
+    this.concurrency = clampConcurrency(limit);
   }
 
   add(task) {
@@ -155,9 +178,13 @@ async function getSettings() {
 // Save settings to storage
 async function saveSettings(newSettings) {
   const current = await getSettings();
-  const merged = { ...current, ...newSettings };
+  const patch = newSettings && typeof newSettings === 'object' && !Array.isArray(newSettings)
+    ? newSettings
+    : {};
+  const merged = { ...current, ...patch };
+  merged.concurrencyLimit = clampConcurrency(merged.concurrencyLimit);
   await chrome.storage.local.set({ settings: merged });
-  queue.setConcurrency(merged.concurrencyLimit || 6);
+  queue.setConcurrency(merged.concurrencyLimit);
   return merged;
 }
 
@@ -191,7 +218,8 @@ async function translateWithGoogle(text, targetLang) {
 
   const response = await fetch(url.toString(), {
     method: 'GET',
-    headers: { 'Accept': 'application/json' }
+    headers: { 'Accept': 'application/json' },
+    signal: getFetchSignal()
   });
 
   if (!response.ok) {
@@ -218,7 +246,7 @@ async function translateWithGoogle(text, targetLang) {
  * LibreTranslate API
  */
 async function translateWithLibre(text, targetLang, settings) {
-  const baseUrl = settings.libreTranslateUrl.replace(/\/+$/, '');
+  const baseUrl = normalizeServiceBaseUrl(settings.libreTranslateUrl, DEFAULT_SETTINGS.libreTranslateUrl);
   const url = `${baseUrl}/translate`;
 
   const payload = {
@@ -235,7 +263,8 @@ async function translateWithLibre(text, targetLang, settings) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: getFetchSignal()
   });
 
   if (!response.ok) {
@@ -259,7 +288,7 @@ async function translateWithDeepL(text, targetLang, settings) {
     throw new Error('DeepL API Key is missing. Please configure it in the extension Settings tab.');
   }
 
-  const baseUrl = settings.deeplApiUrl.replace(/\/+$/, '');
+  const baseUrl = normalizeServiceBaseUrl(settings.deeplApiUrl, DEFAULT_SETTINGS.deeplApiUrl);
   const url = `${baseUrl}/v2/translate`;
 
   // DeepL target language codes for English are EN-GB or EN-US, Portuguese PT-BR or PT-PT
@@ -277,7 +306,8 @@ async function translateWithDeepL(text, targetLang, settings) {
       'Authorization': `DeepL-Auth-Key ${settings.deeplApiKey}`,
       'Content-Type': 'application/x-www-form-urlencoded'
     },
-    body: formData.toString()
+    body: formData.toString(),
+    signal: getFetchSignal()
   });
 
   if (!response.ok) {
@@ -292,19 +322,6 @@ async function translateWithDeepL(text, targetLang, settings) {
     translatedText: (first.text || '').trim(),
     detectedLang: (first.detected_source_language || 'unknown').toLowerCase()
   };
-}
-
-/**
- * Normalizes text for comparing whether a translation actually changed the source string.
- */
-function normalizeComparableText(text) {
-  return String(text || '')
-    .replace(/[\u2018\u2019\u02BC]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/[\u2013\u2014]/g, '-')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
 }
 
 /**
@@ -442,7 +459,8 @@ async function translateWithGoogleBatch(texts, targetLang, attempt = 0) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: params.toString()
+    body: params.toString(),
+    signal: getFetchSignal()
   });
 
   if ((response.status === 429 || response.status >= 500) && attempt < 1) {
@@ -471,6 +489,38 @@ async function translateWithGoogleBatch(texts, targetLang, attempt = 0) {
     }
     return { translatedText: '', detectedLang: 'unknown' };
   });
+}
+
+async function translateSingleItem(item, targetLang, settings, resultsMap) {
+  try {
+    const res = await translateSnippet(item.text, targetLang, settings);
+    if (!res || !res.translatedText) {
+      resultsMap.set(item.id, {
+        id: item.id,
+        originalText: item.text,
+        translatedText: item.text,
+        detectedLang: 'unknown',
+        error: 'Empty translation returned'
+      });
+      return;
+    }
+
+    resultsMap.set(item.id, {
+      id: item.id,
+      originalText: item.text,
+      translatedText: res.translatedText,
+      detectedLang: res.detectedLang,
+      isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
+    });
+  } catch (singleErr) {
+    resultsMap.set(item.id, {
+      id: item.id,
+      originalText: item.text,
+      translatedText: item.text,
+      detectedLang: 'unknown',
+      error: singleErr.message
+    });
+  }
 }
 
 /**
@@ -543,16 +593,20 @@ async function translateBatch(items, targetLang, settings) {
           if (verifyJobs.length > 0) {
             await Promise.all(verifyJobs.map(async ({ item, fallback }) => {
               let finalRes = fallback;
+              let shouldCache = false;
               try {
                 const verified = await queue.add(() => translateWithGoogle(item.text, targetLang));
                 if (verified && verified.translatedText) {
                   finalRes = finalizeGoogleResult(item.text, verified);
+                  shouldCache = true;
                 }
               } catch (verifyErr) {
-                console.warn('Confidence verification failed, using batch result:', verifyErr);
+                console.warn('Confidence verification failed, using uncached batch result:', verifyErr);
               }
 
-              setCache(settings.provider, targetLang, item.text, finalRes);
+              if (shouldCache) {
+                setCache(settings.provider, targetLang, item.text, finalRes);
+              }
 
               resultsMap.set(item.id, {
                 id: item.id,
@@ -566,72 +620,12 @@ async function translateBatch(items, targetLang, settings) {
         } catch (err) {
           console.warn('Batch translation failed, falling back to single items:', err);
           // Fallback to item-by-item translation with queue
-          await Promise.all(chunk.map(async (item) => {
-            try {
-              const res = await translateSnippet(item.text, targetLang, settings);
-              if (!res || !res.translatedText) {
-                resultsMap.set(item.id, {
-                  id: item.id,
-                  originalText: item.text,
-                  translatedText: item.text,
-                  detectedLang: 'unknown',
-                  error: 'Empty translation returned'
-                });
-                return;
-              }
-
-              resultsMap.set(item.id, {
-                id: item.id,
-                originalText: item.text,
-                translatedText: res.translatedText,
-                detectedLang: res.detectedLang,
-                isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
-              });
-            } catch (singleErr) {
-              resultsMap.set(item.id, {
-                id: item.id,
-                originalText: item.text,
-                translatedText: item.text,
-                detectedLang: 'unknown',
-                error: singleErr.message
-              });
-            }
-          }));
+          await Promise.all(chunk.map(item => translateSingleItem(item, targetLang, settings, resultsMap)));
         }
       }
     } else {
       // Non-google providers (LibreTranslate or DeepL)
-      await Promise.all(unCachedItems.map(async (item) => {
-        try {
-          const res = await translateSnippet(item.text, targetLang, settings);
-          if (!res || !res.translatedText) {
-            resultsMap.set(item.id, {
-              id: item.id,
-              originalText: item.text,
-              translatedText: item.text,
-              detectedLang: 'unknown',
-              error: 'Empty translation returned'
-            });
-            return;
-          }
-
-          resultsMap.set(item.id, {
-            id: item.id,
-            originalText: item.text,
-            translatedText: res.translatedText,
-            detectedLang: res.detectedLang,
-            isAlreadyTargetLang: isResultAlreadyTarget(item.text, res, targetLang)
-          });
-        } catch (singleErr) {
-          resultsMap.set(item.id, {
-            id: item.id,
-            originalText: item.text,
-            translatedText: item.text,
-            detectedLang: 'unknown',
-            error: singleErr.message
-          });
-        }
-      }));
+      await Promise.all(unCachedItems.map(item => translateSingleItem(item, targetLang, settings, resultsMap)));
     }
   }
 
@@ -672,19 +666,24 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       action: 'TRANSLATE_PAGE',
       targetLang: settings.targetLang,
       displayMode: settings.displayMode
-    });
+    }).catch(() => {});
   } else if (info.menuItemId === 'polyglot-translate-selection') {
     const settings = await getSettings();
     chrome.tabs.sendMessage(tab.id, {
       action: 'TRANSLATE_SELECTION',
       selectedText: info.selectionText,
       targetLang: settings.targetLang
-    });
+    }).catch(() => {});
   }
 });
 
 // Message Router
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message.action !== 'string') {
+    sendResponse({ error: 'Invalid message' });
+    return false;
+  }
+
   (async () => {
     try {
       if (message.action === 'TRANSLATE_BATCH') {
